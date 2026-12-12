@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
-    "@fontsource-variable/ibm-plex-sans": "^5.3.0",
+    "@fontsource-variable/ibm-plex-sans": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "express": "^5.2.1",
     "htm": "^3.1.1"
