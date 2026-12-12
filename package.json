@@ -1,0 +1,59 @@
+{
+  "name": "lathe",
+  "version": "1.0.0",
+  "description": "Lathe: automation intake that sizes itself. Employees describe a repetitive task in one line; the automation team triages a pipeline ranked by hours returned.",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "main": "server/index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tf11-06/Lathe.git"
+  },
+  "homepage": "https://github.com/Tf11-06/Lathe#readme",
+  "bugs": {
+    "url": "https://github.com/Tf11-06/Lathe/issues"
+  },
+  "keywords": [
+    "automation",
+    "intake",
+    "triage",
+    "kanban",
+    "ai-assistant",
+    "claude"
+  ],
+  "engines": {
+    "node": ">=20.12.0"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "seed": "node scripts/seed.js",
+    "reset": "node scripts/seed.js --force",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "lint": "eslint .",
+    "check": "npm run lint && npm test",
+    "smoke": "node scripts/smoke.js",
+    "preview": "node scripts/preview.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@fontsource-variable/ibm-plex-sans": "^5.3.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "express": "^5.2.1",
+    "htm": "^3.1.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.11.0",
+    "globals": "^17.12.0",
+    "jest": "^30.5.2"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "transform": {},
+    "roots": [
+      "<rootDir>/test"
+    ]
+  }
+}

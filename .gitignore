@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Local data and secrets
+data/
+.env
+.env.*
+!.env.example
+cookies.txt
+
+# Tool and editor state
+.impeccable/
+.gstack/
+.claude/settings.local.json
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Build and test output
+coverage/
+*.log
+*.pdf
+*.zip

@@ -1,0 +1,55 @@
+name: Bug report
+description: Something works differently from how the docs say it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: For a security problem, do not open an issue. See SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Sign in as Procurement
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - New idea (chat)
+        - My ideas
+        - Pipeline (board or list)
+        - Idea drawer
+        - Impact
+        - Settings
+        - Search and ask (Ctrl+K)
+        - API
+        - Server startup or configuration
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From Settings, or GET /api/health
+      placeholder: 1.0.0
+  - type: input
+    id: env
+    attributes:
+      label: Browser, OS and Node version
+  - type: textarea
+    id: logs
+    attributes:
+      label: Request id or log lines
+      description: Every API error shows a request id; the matching server log line helps most. Remove any secrets.
+      render: text

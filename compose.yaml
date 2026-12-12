@@ -1,0 +1,20 @@
+# docker compose up --build
+# Needs SESSION_SECRET in the environment or in .env (32+ random characters).
+services:
+  lathe:
+    build: .
+    ports:
+      - "3210:3210"
+    environment:
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET (32+ random characters)}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      BUSINESS_TZ: ${BUSINESS_TZ:-America/New_York}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+    volumes:
+      - lathe-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  lathe-data:
