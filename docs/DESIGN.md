@@ -64,6 +64,11 @@ Each stage has a dot colour (`--stage-*`). `[data-theme=contrast]` uses black on
   - **Composer:** Public reply / Internal note switch. Internal tints amber and says who sees it. "Draft reply…" fills the box; nothing posts until Post.
 - **Chat:** assistant text sits flush left under its name; the requester's words are ink bubbles on the right. Quick replies appear only under the latest message. The confirm card shows the title, the hours figure, each answer with "change", and any similar idea of their own.
 - **Impact:** a five-cell KPI strip, a cumulative bar trend (the month's addition in accent on top of what was already in service), the briefing, backlog by stage, and a department table with requested and shipped bars. Every chart has a table equivalent for screen readers.
+- **Single sign-on screen:** the mark, the company, one large primary button ("Sign in with …"), and a notice when the provider sent an error.
+- **Department picker:** the same card on first sign-in; a dialog from the account menu afterwards.
+- **Merge:** a "Merge into this" button on each similar idea, and "Merge into idea #" for any number, both confirmed in a dialog that says what the requester will see. A merged idea shows an amber notice linking to the original; the original lists "Also wanted by", and its card carries an accent "+N" tag.
+- **Following and withdrawing (My ideas):** an accent "Following" tag and a quiet notice explaining why; "Withdraw idea" sits apart at the bottom, behind an inline confirm.
+- **Measured hours:** a field under the hours block once an idea ships, with "Measured … against an estimate of …" beneath it.
 - **Command palette (Ctrl/⌘K):** pages, ideas by number or words, and for the team "Ask". The answer appears above the list with linked ideas and a line saying what it was based on.
 
 ## States

@@ -4,10 +4,12 @@ import fs from 'fs'
 import path from 'path'
 import { loadConfig, startupProblems, ROOT } from './config.js'
 import { createLogger } from './lib/logger.js'
-import { createJsonStore } from './lib/json-store.js'
+import { createJsonStore, emptyState } from './lib/json-store.js'
+import { blankWorkspace } from './lib/workspace.js'
 import { buildSeedState } from './lib/seed.js'
-import { createWorkspaceDirectory } from './adapters/directory/mock.js'
-import { createMockAuth } from './adapters/auth/mock.js'
+import { createWorkspaceDirectory } from './adapters/directory/workspace.js'
+import { createSessionAuth } from './adapters/auth/session.js'
+import { createOidcClient } from './adapters/auth/oidc.js'
 import { createLlm, missingLlmVars } from './adapters/llm/index.js'
 import { createApp } from './app.js'
 
@@ -19,13 +21,23 @@ export const buildServer = ({ env = process.env, overrides = {}, clock = () => D
   const problems = startupProblems(config, missingLlmVars(config.llm))
   const store = createJsonStore({
     file: config.dataFile,
-    makeSeed: () => buildSeedState({ now: clock(), tz: config.businessTz }),
+    // Demo data, or the blank workspace a real install starts from.
+    makeSeed: () => config.demoData ? buildSeedState({ now: clock(), tz: config.businessTz }) : { ...emptyState(), workspace: blankWorkspace() },
     logger
   })
-  const directory = createWorkspaceDirectory({ getWorkspace: () => store.read().workspace })
+  const directory = createWorkspaceDirectory({ getWorkspace: () => store.read().workspace, getPeople: () => store.read().people })
   const llm = createLlm({ llmConfig: config.llm, logger })
-  const auth = createMockAuth({ secret: config.sessionSecret, directory, allowTestHeader: config.nodeEnv === 'test' })
-  const app = problems.length ? null : createApp({ config, store, directory, llm, auth, logger, clock, version: pkg.version })
+  const auth = createSessionAuth({
+    secret: config.sessionSecret,
+    directory,
+    provider: config.auth.provider,
+    secure: config.publicUrl.startsWith('https://'),
+    allowTestHeader: config.nodeEnv === 'test'
+  })
+  const oidc = config.auth.provider === 'oidc' && !problems.length
+    ? createOidcClient({ ...config.auth.oidc, logger, clock, fetchImpl: overrides.fetchImpl })
+    : null
+  const app = problems.length ? null : createApp({ config, store, directory, llm, auth, oidc, logger, clock, version: pkg.version })
   if (!problems.length) store.load()
-  return { app, config, store, logger, problems, version: pkg.version, llm, auth, directory }
+  return { app, config, store, logger, problems, version: pkg.version, llm, auth, oidc, directory }
 }

@@ -31,7 +31,8 @@ Intake that sizes itself. Every request arrives with an hours-per-year estimate 
 ## Capabilities and Constraints
 
 - Node/Express server, Preact + htm front end with no build step and a strict CSP (no eval), JSON-file store; single workspace per install (multi-tenant is out of scope for this pass).
-- AI is behind an adapter with three providers: the built-in deterministic assistant (default), Claude through the Anthropic SDK, and any OpenAI-compatible endpoint. The assistant sizes ideas at intake, writes a triage brief, drafts replies and answers questions about the backlog; it only suggests, and a person applies or sends. Sign-in is a mock persona picker; SSO is a documented adapter seam, not built.
+- Sign-in is single sign-on with any OpenID Connect provider (`AUTH_PROVIDER=oidc`), or a demo account picker for evaluation. A real install starts empty; demo data is opt-in.
+- AI is behind an adapter with three providers: the built-in deterministic assistant (default), Claude through the Anthropic SDK, and any OpenAI-compatible endpoint. The assistant sizes ideas at intake, writes a triage brief, drafts replies and answers questions about the backlog; it only suggests, and a person applies or sends. 
 - Ticketing export is a dry-run JSON payload (generic, not tied to one helpdesk vendor). No live integrations.
 - Admin settings (company name, departments, team, assistant name, reply target) are editable in-app.
 

@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto'
 import express from 'express'
 import { ROOT } from './config.js'
 import { ERRORS } from '../shared/strings.js'
-import { isTeam } from './adapters/directory/mock.js'
+import { isTeam, needsDepartment } from './adapters/directory/workspace.js'
 import { createIntakeAgent } from './lib/intake-agent.js'
 import { createIdea, findTicket, setBrief } from './lib/ideas.js'
 import { createRateLimiter } from './lib/rate-limit.js'
@@ -23,7 +23,7 @@ const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 const errorBody = (code, message, requestId, hint = '') => ({ error: { code, message, hint, requestId } })
 
-export const createApp = ({ config, store, directory, llm, auth, logger, clock = () => Date.now(), version = '0.0.0' }) => {
+export const createApp = ({ config, store, directory, llm, auth, oidc = null, logger, clock = () => Date.now(), version = '0.0.0' }) => {
   const app = express()
   const tz = config.businessTz
   const workspace = () => store.read().workspace
@@ -41,7 +41,7 @@ export const createApp = ({ config, store, directory, llm, auth, logger, clock =
   const briefInBackground = id => {
     briefIdea(id).catch(err => logger.warn('assist.brief_failed', { ticketId: id, reason: err.message }))
   }
-  const dueAt = ticket => slaInfo(ticket, clock(), tz, workspace().replyTargetDays).dueAt
+  const dueAt = ticket => slaInfo(ticket, clock(), tz, workspace().replyTargetDays, workspace().holidays).dueAt
 
   const intake = createIntakeAgent({
     llm,
@@ -125,7 +125,8 @@ export const createApp = ({ config, store, directory, llm, auth, logger, clock =
 
   // DNS rebinding guard: only answer to hostnames we expect, so a web page on
   // some other domain that re-points its DNS at 127.0.0.1 gets nothing.
-  const allowedHosts = new Set(['127.0.0.1', 'localhost', '[::1]', config.host, ...(config.allowedHosts || [])])
+  const publicHost = config.publicUrl ? new URL(config.publicUrl).hostname.toLowerCase() : ''
+  const allowedHosts = new Set(['127.0.0.1', 'localhost', '[::1]', config.host, publicHost, ...(config.allowedHosts || [])].filter(Boolean))
   app.use((req, res, next) => {
     const hostname = String(req.get('host') || '').replace(/:\d+$/, '').toLowerCase()
     if (allowedHosts.has(hostname)) next()
@@ -152,7 +153,7 @@ export const createApp = ({ config, store, directory, llm, auth, logger, clock =
   // Rate limits: sign-in attempts per address, and writes per account.
   const limiter = createRateLimiter({ clock })
   app.use('/api', (req, res, next) => {
-    const isLogin = req.path === '/auth/login'
+    const isLogin = req.path === '/auth/login' || req.path.startsWith('/auth/oidc/')
     const counted = isLogin || MUTATING.has(req.method)
     const key = isLogin ? `login:${req.ip}` : `write:${req.user?.id || req.ip}`
     const result = counted ? limiter.take(key, isLogin ? config.rateLimit.loginPerMinute : config.rateLimit.perMinute) : { ok: true }
@@ -168,15 +169,22 @@ export const createApp = ({ config, store, directory, llm, auth, logger, clock =
     else res.status(401).json(errorBody('NOT_SIGNED_IN', ERRORS.NOT_SIGNED_IN, req.id))
   }
 
+  // Someone signed in with SSO files ideas under a department, so they pick
+  // one before they can file.
+  const requireDepartment = (req, res, next) => {
+    if (!needsDepartment(req.user)) next()
+    else res.status(409).json(errorBody('DEPARTMENT_REQUIRED', ERRORS.DEPARTMENT_REQUIRED, req.id))
+  }
+
   const requireTeam = (req, res, next) => {
     if (isTeam(req.user)) next()
     else res.status(403).json(errorBody('FORBIDDEN_ROLE', ERRORS.FORBIDDEN_ROLE, req.id))
   }
 
-  const deps = { config, store, directory, llm, auth, clock, viewCtx, intake, requireUser, requireTeam, version, briefIdea, briefInBackground }
+  const deps = { config, store, directory, llm, auth, oidc, logger, clock, viewCtx, intake, requireUser, requireTeam, requireDepartment, version, briefIdea, briefInBackground }
 
   app.use('/api/auth', authRoutes(deps))
-  app.use('/api/intake', requireUser, intakeRoutes(deps))
+  app.use('/api/intake', requireUser, requireDepartment, intakeRoutes(deps))
   app.use('/api', systemRoutes(deps))
   app.use('/api/workspace', workspaceRoutes(deps))
   app.use('/api', requireUser, submitterRoutes(deps))

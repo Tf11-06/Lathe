@@ -9,7 +9,7 @@ const label = (list, id) => findById(list, id)?.label || ''
 
 export const EXPORT_COLUMNS = [
   'id', 'title', 'stage', 'department', 'assignee', 'hours_per_year', 'time_each_run', 'frequency',
-  'others_doing_it', 'headcount', 'repeatability', 'build_effort', 'systems', 'created_at', 'first_reply_at', 'description'
+  'others_doing_it', 'headcount', 'repeatability', 'build_effort', 'measured_hours_per_year', 'duplicate_of', 'systems', 'created_at', 'first_reply_at', 'description'
 ]
 
 export const toExportRow = (ticket, { directory }) => {
@@ -27,6 +27,8 @@ export const toExportRow = (ticket, { directory }) => {
     headcount,
     repeatability: label(REPEATABILITY_OPTIONS, ticket.triage.repeatability),
     build_effort: label(EFFORT_OPTIONS, ticket.triage.effort),
+    measured_hours_per_year: ticket.measuredHours ?? '',
+    duplicate_of: ticket.duplicateOf || '',
     systems: ticket.triage.systems.map(s => label(SYSTEM_OPTIONS, s)).join('; '),
     created_at: ticket.createdAt,
     first_reply_at: ticket.firstReplyAt || '',

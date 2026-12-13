@@ -33,9 +33,12 @@ const sizingLabels = sizing => ({
 
 // ---- submitter ----------------------------------------------------------
 
-export const toSubmitterView = (ticket, { directory, now, tz, workspace }) => {
+// viewerId: who is looking. The person who sent the idea, or a follower
+// (their duplicate was merged into it).
+export const toSubmitterView = (ticket, { directory, now, tz, workspace, tickets = [], viewerId = ticket.reporterId }) => {
   const { hours } = ticketHours(ticket)
-  const sla = slaInfo(ticket, now, tz, workspace?.replyTargetDays)
+  const target = ticket.duplicateOf ? tickets.find(t => t.id === ticket.duplicateOf) : null
+  const sla = slaInfo(ticket, now, tz, workspace?.replyTargetDays, workspace?.holidays)
   return {
     id: ticket.id,
     title: ticket.title,
@@ -47,8 +50,15 @@ export const toSubmitterView = (ticket, { directory, now, tz, workspace }) => {
     createdAt: ticket.createdAt,
     updatedAt: ticket.updatedAt,
     replied: Boolean(ticket.firstReplyAt),
-    replyDueAt: ticket.firstReplyAt ? null : sla.dueAt,
+    // Only while the clock is running: never on a closed or answered idea.
+    replyDueAt: ticket.firstReplyAt || !findById(STATUSES, ticket.stage)?.open ? null : sla.dueAt,
     closedReason: ticket.stage === 'not-a-fit' ? ticket.closedReason : null,
+    mine: ticket.reporterId === viewerId,
+    following: ticket.reporterId !== viewerId,
+    department: directory.getOrUnknown(ticket.reporterId).department,
+    duplicateOf: target ? { id: target.id, title: target.title } : null,
+    canWithdraw: ticket.reporterId === viewerId && Boolean(findById(STATUSES, ticket.stage)?.open),
+    measuredHours: ticket.stage === 'shipped' ? ticket.measuredHours ?? null : null,
     comments: ticket.comments.filter(c => !c.internal).map(c => {
       const author = directory.getOrUnknown(c.authorId)
       return {
@@ -56,12 +66,12 @@ export const toSubmitterView = (ticket, { directory, now, tz, workspace }) => {
         body: c.body,
         createdAt: c.createdAt,
         author: { name: author.name, initials: author.initials, team: author.roles.includes('team') ? (workspace?.teamName || 'Team') : null },
-        mine: c.authorId === ticket.reporterId
+        mine: c.authorId === viewerId
       }
     }),
     timeline: ticket.events
-      .filter(e => e.type === 'filed' || e.type === 'stage')
-      .map(e => ({ id: e.id, type: e.type, to: e.to || null, toLabel: e.to ? label(STATUSES, e.to) : null, at: e.at }))
+      .filter(e => ['filed', 'stage', 'merged', 'withdrawn'].includes(e.type))
+      .map(e => ({ id: e.id, type: e.type, to: e.to || null, toLabel: e.type === 'stage' ? label(STATUSES, e.to) : null, at: e.at }))
   }
 }
 
@@ -77,6 +87,8 @@ export const toSubmitterSummary = (ticket, ctx) => {
     createdAt: view.createdAt,
     updatedAt: view.updatedAt,
     replyCount: view.comments.filter(c => c.author.team).length,
+    following: view.following,
+    department: view.department,
     lastReplyAt: lastTeamReply ? lastTeamReply.createdAt : null
   }
 }
@@ -86,7 +98,7 @@ export const toSubmitterSummary = (ticket, ctx) => {
 export const toCardView = (ticket, { directory, now, tz, workspace }) => {
   const reporter = directory.getOrUnknown(ticket.reporterId)
   const { hours, headcount } = ticketHours(ticket)
-  const sla = slaInfo(ticket, now, tz, workspace?.replyTargetDays)
+  const sla = slaInfo(ticket, now, tz, workspace?.replyTargetDays, workspace?.holidays)
   return {
     id: ticket.id,
     version: ticket.version,
@@ -100,6 +112,9 @@ export const toCardView = (ticket, { directory, now, tz, workspace }) => {
     repeatability: ticket.triage.repeatability,
     systems: ticket.triage.systems,
     effort: ticket.triage.effort || null,
+    measuredHours: ticket.measuredHours ?? null,
+    duplicateOf: ticket.duplicateOf || null,
+    followerCount: (ticket.followers || []).length,
     payback: payback(hours, ticket.triage.effort),
     hasBrief: Boolean(ticket.ai?.brief),
     createdAt: ticket.createdAt,
@@ -112,7 +127,7 @@ export const toCardView = (ticket, { directory, now, tz, workspace }) => {
 
 const describeEvent = (event, directory) => {
   const who = directory.getOrUnknown(event.byId).name
-  const fieldLabels = { title: 'title', timeEach: 'time each run', frequency: 'frequency', others: 'others doing it', headcount: 'headcount', systems: 'systems', repeatability: 'repeatability', effort: 'build effort' }
+  const fieldLabels = { title: 'title', timeEach: 'time each run', frequency: 'frequency', others: 'others doing it', headcount: 'headcount', systems: 'systems', repeatability: 'repeatability', effort: 'build effort', measuredHours: 'measured hours a year' }
   const lists = { timeEach: TIME_OPTIONS, frequency: FREQUENCY_OPTIONS, others: OTHERS_OPTIONS, repeatability: REPEATABILITY_OPTIONS, effort: EFFORT_OPTIONS }
   const show = (field, value) => {
     if (value === null || value === undefined || (Array.isArray(value) && !value.length)) return 'not set'
@@ -123,14 +138,17 @@ const describeEvent = (event, directory) => {
     filed: () => `${who} submitted the idea`,
     stage: () => `${who} moved it from ${label(STATUSES, event.from)} to ${label(STATUSES, event.to)}`,
     assignee: () => event.to ? `${who} assigned it to ${directory.getOrUnknown(event.to).name}` : `${who} unassigned it`,
-    field: () => `${who} changed ${fieldLabels[event.field] || event.field} from ${show(event.field, event.from)} to ${show(event.field, event.to)}`
+    field: () => `${who} changed ${fieldLabels[event.field] || event.field} from ${show(event.field, event.from)} to ${show(event.field, event.to)}`,
+    merged: () => `${who} merged it into #${event.to}`,
+    'merged-in': () => `${who} merged #${event.from} into it`,
+    withdrawn: () => `${who} withdrew it`
   }
   return (text[event.type] || (() => `${who} updated it`))()
 }
 
 // Other ideas that look like this one (any department: the team sees all).
 export const toSimilarList = (subject, { tickets = [], directory }, { limit = 3, excludeId = subject?.id ?? null } = {}) =>
-  similarIdeas(subject, tickets, { limit, excludeId }).map(({ ticket, score }) => ({
+  similarIdeas(subject, tickets.filter(t => !t.duplicateOf), { limit, excludeId }).map(({ ticket, score }) => ({
     id: ticket.id,
     title: ticket.title,
     stage: ticket.stage,
@@ -166,6 +184,9 @@ export const toTeamView = (ticket, ctx) => {
     sizingLabels: sizingLabels(ticket.sizing),
     triage: { headcount: ticket.triage.headcount, systems: [...ticket.triage.systems], repeatability: ticket.triage.repeatability, effort: ticket.triage.effort || null },
     brief: ticket.ai?.brief ? { ...ticket.ai.brief, source: ticket.ai.source, generatedAt: ticket.ai.generatedAt } : null,
+    followers: (ticket.followers || []).map(id => { const p = directory.getOrUnknown(id); return { id: p.id, name: p.name, department: p.department } }),
+    duplicateOfIdea: ticket.duplicateOf ? (ctx.tickets || []).filter(t => t.id === ticket.duplicateOf).map(t => ({ id: t.id, title: t.title }))[0] || null : null,
+    mergedFrom: (ctx.tickets || []).filter(t => t.duplicateOf === ticket.id).map(t => ({ id: t.id, title: t.title, department: directory.getOrUnknown(t.reporterId).department })),
     similar: toSimilarList(ticket, ctx),
     formula,
     firstReplyAt: ticket.firstReplyAt,

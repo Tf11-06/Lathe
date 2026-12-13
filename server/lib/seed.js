@@ -1,6 +1,6 @@
 // Lathe demo data for Ardent Supply Co., a fictional mid-size distributor.
 // EVERY IDEA, REPLY AND NOTE HERE IS MADE UP. Ideas are filed by a department
-// (adapters/directory/mock.js); the only people are the fictional automation
+// (adapters/directory/workspace.js); the only people are the fictional automation
 // team (Maya, Jonah and Priya). No real companies, people or systems.
 //
 // Timing is relative to when the data is built, so SLA badges, "3d ago" and
@@ -11,12 +11,12 @@
 //                 `doneAfter` business days after creation when that is set
 //                 (older shipped work, so the Impact trend has history)
 import { emptyState } from './json-store.js'
-import { createIdea, addComment, updateIdea, setBrief, audit } from './ideas.js'
+import { createIdea, addComment, updateIdea, setBrief, audit, mergeIdea } from './ideas.js'
 import { heuristicBrief } from './assist.js'
 import { ticketHours } from './views.js'
 import { atLocalTime, subtractBusinessDays, addBusinessDays } from './sla.js'
 import { INTAKE_COPY, fill, brandValues } from '../../shared/strings.js'
-import { createWorkspaceDirectory } from '../adapters/directory/mock.js'
+import { createWorkspaceDirectory } from '../adapters/directory/workspace.js'
 
 const HOUR = 60 * 60 * 1000
 const MINUTE = 60 * 1000
@@ -474,6 +474,13 @@ export const SEED_IDEAS = [
     reason: 'Vendor cost files arrive in five different formats with no pattern yet. Once Procurement standardizes them, send this again and we will pick it up.'
   },
   {
+    reporter: 'dept-leadership', ageDays: 3, h: 10.2, stage: 'new',
+    description: 'Every Monday I put together a summary of the sales pipeline per rep from the CRM for the leadership meeting',
+    title: 'Summarize the sales pipeline per rep for the Monday leadership meeting',
+    sizing: { timeEach: '1-2h', frequency: 'weekly', others: 'just-me' },
+    mergeInto: 'Build the weekly pipeline summary by rep from the CRM'
+  },
+  {
     reporter: 'dept-support', ageDays: 11, h: 15.4, stage: 'not-a-fit', assignee: 'u-maya',
     description: 'Resetting customer portal passwords takes up a lot of my day',
     title: 'Customer portal password resets take up a lot of the day',
@@ -485,6 +492,16 @@ export const SEED_IDEAS = [
 // Stages a seeded idea walks through to reach its final column, so the
 // activity log reads like real history.
 const PATH = ['new', 'reviewing', 'scoped', 'building', 'testing', 'shipped']
+
+// Shipped ideas whose hours were measured afterwards, as a share of the
+// estimate: some beat it, some fall short, as real ones do.
+const MEASURED = {
+  'Match bank deposits to open invoices at month-end': 0.85,
+  'Send the return-received email automatically': 1.2,
+  'Build the morning rush-order pick list automatically': 0.9,
+  'Update expected dates from vendor order confirmations': 1.05,
+  'Update shared-drive access when someone changes teams': 0.7
+}
 const SCOPED_STAGES = PATH.slice(2)
 
 const fakeTranscript = (def, brand) => [
@@ -508,6 +525,7 @@ export const buildSeedState = ({ now = Date.now(), tz }) => {
   const team = directory.team()
   const dated = SEED_IDEAS.map(def => ({ def, createdAt: createdAtOf(def, now, tz) })).sort((a, b) => a.createdAt - b.createdAt)
 
+  const idsByTitle = new Map()
   dated.forEach(({ def, createdAt }) => {
     const end = def.doneAfter ? Math.min(addBusinessDays(createdAt, def.doneAfter, tz).getTime(), now) : now
     const elapsed = Math.max(end - createdAt, MINUTE)
@@ -522,6 +540,7 @@ export const buildSeedState = ({ now = Date.now(), tz }) => {
       now: new Date(createdAt),
       team
     })
+    idsByTitle.set(def.title, ticket.id)
     const triager = person(def.assignee || 'u-maya')
     if (def.assignee) updateIdea(state, ticket.id, { assigneeId: def.assignee }, { by: triager, now: at(0.02), directory })
     if (def.triage) updateIdea(state, ticket.id, def.triage, { by: triager, now: at(0.03), directory })
@@ -538,6 +557,8 @@ export const buildSeedState = ({ now = Date.now(), tz }) => {
     const stops = PATH.slice(1, PATH.indexOf(target) + 1)
     stops.forEach((stage, i) => updateIdea(state, ticket.id, { stage }, { by: triager, now: at(0.15 + 0.75 * ((i + 1) / stops.length)), directory }))
     if (def.stage === 'not-a-fit') updateIdea(state, ticket.id, { stage: 'not-a-fit', reason: def.reason }, { by: triager, now: at(0.9), directory })
+    if (MEASURED[def.title] && ticketHours(ticket).hours) updateIdea(state, ticket.id, { measuredHours: Math.round(ticketHours(ticket).hours * MEASURED[def.title]) }, { by: triager, now: at(0.99), directory })
+    if (def.mergeInto) mergeIdea(state, ticket.id, idsByTitle.get(def.mergeInto), { by: person('u-maya'), now: at(0.4) })
   })
 
   // Pings from the last three days stay unread, so the bell has something in

@@ -22,7 +22,7 @@ const isOpen = t => Boolean(findById(STATUSES, t.stage)?.open)
 const enrich = (tickets, { directory, now, tz, workspace }) => tickets.map(t => ({
   t,
   hours: ticketHours(t).hours,
-  sla: slaInfo(t, now, tz, workspace?.replyTargetDays),
+  sla: slaInfo(t, now, tz, workspace?.replyTargetDays, workspace?.holidays),
   reporter: directory.getOrUnknown(t.reporterId)
 }))
 
@@ -116,6 +116,12 @@ export const computeImpact = (tickets, ctx) => {
     sizedAtIntake: board.sizedAtIntake,
     replyTargetDays: ctx.workspace?.replyTargetDays ?? null,
     medianFirstReplyHours: median(replyHours) === null ? null : Math.round(median(replyHours) * 10) / 10,
+    // Shipped ideas whose real hours were measured afterwards, compared with
+    // what was estimated for the same ideas.
+    measured: (() => {
+      const done = shipped.filter(x => Number.isInteger(x.t.measuredHours))
+      return { count: done.length, shippedCount: shipped.length, measuredHours: done.reduce((a, x) => a + x.t.measuredHours, 0), estimatedHours: sumHours(done) }
+    })(),
     trend,
     byDepartment,
     byStage

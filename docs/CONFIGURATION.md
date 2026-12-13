@@ -10,11 +10,28 @@ The server checks its configuration before it listens and stops with a plain mes
 |---|---|---|
 | `PORT` | `3210` | Port to listen on |
 | `HOST` | `127.0.0.1` | Address to bind. Anything other than loopback requires `SESSION_SECRET` |
-| `NODE_ENV` | `development` | `production` is refused until an SSO adapter replaces the demo sign-in. `test` enables the `x-mock-user` header used by the test suite |
+| `NODE_ENV` | `development` | `production` requires `AUTH_PROVIDER=oidc` and an https `PUBLIC_URL`. `test` enables the `x-mock-user` header used by the test suite |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `DATA_FILE` | `data/lathe.json` | Where ideas and settings are stored, relative to the project folder |
-| `SESSION_SECRET` | built-in development value | Key that signs session cookies. Set 32+ random characters anywhere beyond your own machine |
+| `SESSION_SECRET` | built-in development value | Key that signs session cookies. Required (32+ random characters) with single sign-on, and anywhere beyond your own machine |
+| `PUBLIC_URL` | (none) | The address people use, such as `https://lathe.example.com`, with no path. Required with single sign-on; its host is allowed automatically |
+| `DEMO_DATA` | `true` with the demo sign-in, `false` with SSO | Start a new data file with the fictional demo company. Reset to demo data is only possible when this is on |
 | `BUSINESS_TZ` | `America/New_York` | Time zone for business days in the reply clock (IANA name) |
+
+## Sign-in
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AUTH_PROVIDER` | `demo` | `demo`: pick an account on the sign-in screen (evaluation only). `oidc`: single sign-on with any OpenID Connect provider |
+| `OIDC_ISSUER` | (none) | Required with `oidc`. The issuer URL, exactly as the provider's tokens carry it (see [DEPLOYING.md](DEPLOYING.md) for common providers) |
+| `OIDC_CLIENT_ID` | (none) | Required with `oidc` |
+| `OIDC_CLIENT_SECRET` | (none) | Required with `oidc` |
+| `OIDC_TOKEN_AUTH` | `basic` | How the client secret is sent: `basic` (HTTP Basic) or `post` (form body) |
+| `OIDC_SCOPES` | `openid profile email` | Scopes to request |
+| `OIDC_PROVIDER_NAME` | `your company account` | Shown on the button: "Sign in with …" |
+| `OIDC_DEPARTMENT_CLAIM` | (none) | An ID-token claim holding the person's department name. When it matches a department in Settings, people skip the department question |
+| `LATHE_ADMIN_EMAILS` | (none) | Comma-separated emails that become admins on first sign-in. How the first admin gets in |
+| `OIDC_TRUST_EMAIL` | `false` | By default an email only counts (for matching team members and admins) when the token says `email_verified: true`. Set `true` to also accept an unverified `email`, `preferred_username` or `upn`: **only** for a single-tenant provider whose addresses are all set by your admins, such as Microsoft Entra ID for your own tenant |
 
 ## Network and proxy
 
@@ -53,7 +70,9 @@ Company name, team name, assistant name, reply target (1 to 10 business days), d
 
 ## What stops startup
 
-- `NODE_ENV=production` with the demo sign-in
+- `NODE_ENV=production` with the demo sign-in, or with an http `PUBLIC_URL`
+- `AUTH_PROVIDER=oidc` without its issuer, client id, client secret, `PUBLIC_URL`, or a 32+ character `SESSION_SECRET`
+- `AUTH_PROVIDER` not one of `demo`, `oidc`
 - `HOST` other than loopback without `SESSION_SECRET`
 - `LLM_PROVIDER` not one of `mock`, `anthropic`, `openai`
 - A provider selected without its required variables (the message names them)

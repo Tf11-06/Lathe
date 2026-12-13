@@ -15,8 +15,8 @@ flowchart LR
     S[("Store<br/>data/lathe.json")]
   end
   subgraph Adapters["Adapters (server/adapters)"]
-    AUTH["auth: demo picker → SSO"]
-    DIR["directory: from Settings"]
+    AUTH["auth: demo picker · OpenID Connect"]
+    DIR["directory: Settings + SSO people"]
     LLM["llm: built-in · Claude · OpenAI-compatible"]
   end
   SH["shared/<br/>catalog · hours · strings"]
@@ -68,7 +68,8 @@ Everything lives in one JSON document, loaded into memory at startup and written
   tickets:       [ idea, … ],
   notifications: [ { id, userId, ticketId, type, text, createdAt, readAt } ],
   idempotency:   { "<userId>:<key>": ticketId },
-  audit:         [ { id, at, actorId, actorName, action, detail } ]   // last 500
+  audit:         [ { id, at, actorId, actorName, action, detail } ],  // last 500
+  people:        [ { id, iss, sub, email, name, departmentId, createdAt, lastSeenAt, archived } ]
 }
 ```
 
@@ -82,6 +83,9 @@ An idea:
   ai:      { brief, source, generatedAt } | null,     // the assistant's suggestion
   assigneeId, createdAt, updatedAt, intakeStartedAt, firstReplyAt, closedReason,
   lastPublicActivityBy, sizedAtIntake,
+  followers:     [ personId ],      // requesters whose duplicate was merged in
+  duplicateOf:   ideaId | null,     // set on an idea merged into another
+  measuredHours: number | null,     // real hours a year, recorded after shipping
   comments:   [ { id, authorId, body, internal, createdAt } ],
   events:     [ { id, type, from, to, field, byId, at } ],
   transcript: [ { role, text } ]
@@ -98,9 +102,16 @@ Hours are never stored; they are computed on read from sizing and headcount (`sh
 
 | Role | Who | Can |
 |---|---|---|
-| Requester | A department account (the demo) or, with SSO, a person | File ideas, read and reply on their own ideas, read their inbox |
-| Team | Members listed in Settings | Everything on every idea, the assistant, exports |
-| Admin | Team members marked admin | Settings, the audit log |
+| Requester | A department account (the demo) or, with SSO, a person with a department | File ideas; read, reply on and withdraw their own; read and reply on ideas they follow; read their inbox |
+| Team | Members listed in Settings (with SSO, matched by work email) | Everything on every idea, merging, the assistant, exports |
+| Admin | Team members marked admin, or listed in `LATHE_ADMIN_EMAILS` | Settings, people, the audit log |
+
+## Sign-in
+
+The session is one signed cookie holding a directory id (`adapters/auth/session.js`). How someone proves who they are is the provider:
+
+- **demo** (`AUTH_PROVIDER=demo`): pick an account on the sign-in screen. For evaluation; refused in production.
+- **OpenID Connect** (`AUTH_PROVIDER=oidc`, `adapters/auth/oidc.js`): authorization code flow with PKCE. `/api/auth/oidc/start` stores state, nonce and the PKCE verifier in a short-lived signed cookie and redirects to the provider; `/api/auth/oidc/callback` exchanges the code, verifies the ID token against the provider's published keys (signature, issuer, audience, expiry, nonce), then `lib/people.js` decides who that is: a team member by work email, a listed admin (added to the team), or a requester. Requesters pick a department once.
 
 ## The assistant
 
@@ -108,6 +119,7 @@ Covered in [ASSISTANT.md](ASSISTANT.md). In short: the intake is a state machine
 
 ## Front end
 
+- **Testing:** the browser suite (`e2e/`) drives the real app in local Edge or Chrome; see [TESTING.md](TESTING.md).
 - **Rendering:** Preact with htm tagged templates from one vendored file (`/vendor/preact.js`). No eval, so the CSP needs no exception, and every value is escaped.
 - **State:** a small global store in `lib.js` for what several screens share (user, workspace, route, toasts, palette); component state for everything else.
 - **Data:** `useResource(url, { everyMs })` loads and polls while the tab is visible (board and inbox every 15 seconds, own ideas every 20, Impact every 60) and drops responses that arrive out of order.

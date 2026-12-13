@@ -18,5 +18,7 @@ export default [
     }
   },
   { files: ['public/**/*.js', 'shared/**/*.js'], languageOptions: { globals: { ...globals.browser } } },
-  { files: ['test/**/*.js'], languageOptions: { globals: { ...globals.jest, ...globals.node } } }
+  { files: ['test/**/*.js'], languageOptions: { globals: { ...globals.jest, ...globals.node } } },
+  // Browser tests run some callbacks inside the page.
+  { files: ['e2e/**/*.js', 'scripts/screenshots.js'], languageOptions: { globals: { ...globals.node, ...globals.browser } } }
 ]

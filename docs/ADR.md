@@ -92,3 +92,44 @@ Numbered, newest last. Each entry: context, decision, consequences.
 
 **Decision.** Settings changes, exports and resets append to `state.audit` in the same mutation as the change (last 500 kept; admins read the latest 100). Sign-in attempts are limited per address and writes per account, in memory, per process.
 **Consequences.** Enough for a single instance. Behind several instances the limits belong in the proxy or a shared store.
+
+## ADR-019: Single sign-on with OpenID Connect, no library (2026-12-12)
+
+**Context.** The demo picker was the one blocker for real use. Companies use different identity providers.
+**Decision.** Standard OpenID Connect, authorization code flow with PKCE, implemented on `fetch` and `node:crypto` (discovery, token exchange, JWKS signature check for RS/PS/ES algorithms, claim checks). The flow's state, nonce and verifier ride in a short-lived signed cookie scoped to `/api/auth/oidc`, so the server keeps no login state. The same signed session cookie as before carries the result.
+**Consequences.** Works with Entra ID, Okta, Google, Auth0, Keycloak and others without a dependency to keep patched. Tested against a fake provider in unit, API and browser tests; still to be run against a real one. `NODE_ENV=production` is allowed only with this provider and an https `PUBLIC_URL`.
+
+## ADR-020: Who a signed-in person becomes (2026-12-12)
+
+**Decision.** In order: a team member already bound to this identity (issuer and subject); an active team member whose work email in Settings matches, who is then bound to this identity; an address in `LATHE_ADMIN_EMAILS` (added to the team as an admin, audited); otherwise a requester. An email counts only when the provider marks it verified, or when the operator sets `OIDC_TRUST_EMAIL` for a single-tenant provider. Archived team members sign in as requesters. Removed ids are kept in `retiredIds` and never reused. A requester is stored in `state.people` keyed by issuer and subject, who picks a department once. Ideas show the person's name to the team and are grouped by their department.
+**Consequences.** The first admin can sign in to an empty install. Who may sign in at all is the identity provider's job, and the docs say so. `state.people` is replaced on every change so the directory's cache can key on identity.
+
+## ADR-021: A real install starts empty; demo data is opt-in (2026-12-12)
+
+**Decision.** `DEMO_DATA` defaults to on with the demo sign-in and off with SSO. Without it a new data file holds a blank workspace with generic departments. Resetting to demo data is refused unless it is on.
+**Consequences.** Nobody can wipe a real workspace from Settings by accident.
+
+## ADR-022: Duplicates merge, and requesters follow (2026-12-12)
+
+**Context.** The same task arrives from several departments. Closing duplicates as Not a Fit loses the signal that more people want it.
+**Decision.** "Merge into" closes the duplicate with a public reply naming the original, and adds its requester (and its followers) to the original's `followers`. Followers can read and reply on the original and get its pings; they can't withdraw it. Cards show the follower count.
+**Consequences.** Demand is visible on the board, and nobody is left without an answer. Requesters still only see ideas they sent or follow.
+
+## ADR-023: Requesters can withdraw (2026-12-12)
+
+**Decision.** The person who sent an open idea can withdraw it. It closes as Not a Fit with "Withdrawn by the requester", does not count as a team reply, and pings the assignee (or the team).
+**Consequences.** Reply-time attainment isn't distorted by ideas nobody wants any more.
+
+## ADR-024: Measured hours after shipping (2026-12-12)
+
+**Decision.** A shipped idea can carry `measuredHours`, entered by the team. Impact compares the measured total with the estimate for the same ideas.
+**Consequences.** The formula's estimates can be checked against reality over time. It is a number people type; nothing measures it automatically.
+
+## ADR-025: Holidays in the reply clock (2026-12-12)
+
+**Decision.** `workspace.holidays` is a list of `YYYY-MM-DD` dates in `BUSINESS_TZ`, skipped like weekends by every business-day calculation.
+
+## ADR-026: Browser tests use the browser already installed (2026-12-12)
+
+**Decision.** `playwright-core` (no bundled browsers) drives local Edge or Chrome, chosen with `E2E_CHANNEL` or `E2E_BROWSER_PATH`. Each test starts its own server and data file. Single sign-on is tested against a fake provider on localhost. The same harness produces the README screenshots (`npm run screenshots`).
+**Consequences.** `npm install` downloads no browser, and the screenshots always match the real app.

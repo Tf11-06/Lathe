@@ -24,7 +24,25 @@ const Detail = ({ id }) => {
   const res = useResource(`/api/my/ideas/${id}`, { everyMs: 20000, pick: d => d.idea })
   const [reply, setReply] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false)
   const idea = res.data
+
+  const withdraw = async () => {
+    setConfirmWithdraw(false)
+    const out = await api.post(`/api/my/ideas/${id}/withdraw`)
+    if (out.ok) {
+      res.setData(out.data.idea)
+      toast(UI.ideas.withdrawn, 'ok')
+    } else toast(out.error.message, 'error')
+  }
+
+  const eventText = e => {
+    let text = t(UI.ideas.eventMoved, { stage: e.toLabel })
+    if (e.type === 'filed') text = UI.ideas.eventFiled
+    else if (e.type === 'merged') text = t(UI.ideas.eventMerged, { id: e.to })
+    else if (e.type === 'withdrawn') text = UI.ideas.eventWithdrawn
+    return text
+  }
 
   const send = async e => {
     e.preventDefault()
@@ -54,8 +72,15 @@ const Detail = ({ id }) => {
       <header class="page-head">
         <p class="eyebrow mono">#${idea.id} · ${t(UI.ideas.submitted, { date: shortDate(idea.createdAt) })}</p>
         <h1>${idea.title}</h1>
+        ${idea.following && html`<p class="tag-line"><span class="tag accent">${UI.ideas.following}</span></p>`}
         <${Progress} stage=${idea.stage} stageLabel=${idea.stageLabel} />
       </header>
+      ${idea.following && html`<p class="notice quiet">${t(UI.ideas.followingLeadPlain, { department: idea.department })}</p>`}
+      ${idea.duplicateOf && html`
+        <div class="notice row between wrap">
+          <span>${t(UI.ideas.mergedLead, { id: idea.duplicateOf.id, title: idea.duplicateOf.title })}</span>
+          <a class="btn sm" href=${`#/ideas/${idea.duplicateOf.id}`}>${t(UI.ideas.openMerged, { id: idea.duplicateOf.id })}</a>
+        </div>`}
       <section class="panel">
         <p class="desc">${idea.description}</p>
         <dl class="facts">
@@ -63,13 +88,14 @@ const Detail = ({ id }) => {
           <div><dt>${UI.drawer.timeEach}</dt><dd>${idea.sizing.timeEach || '–'}</dd></div>
           <div><dt>${UI.drawer.frequency}</dt><dd>${idea.sizing.frequency || '–'}</dd></div>
           <div><dt>${UI.drawer.others}</dt><dd>${idea.sizing.others || '–'}</dd></div>
+          ${idea.measuredHours !== null && html`<div><dt>${UI.ideas.measured}</dt><dd>${num(idea.measuredHours)} ${UI.board.hoursUnit}</dd></div>`}
         </dl>
       </section>
       <section aria-labelledby="thread-h">
         <h2 id="thread-h" class="section-title">${UI.ideas.replies}</h2>
         <ol class="thread">
           ${thread.map(x => x.kind === 'event'
-            ? html`<li class="thread-event"><span class="dot"></span>${x.e.type === 'filed' ? UI.ideas.eventFiled : t(UI.ideas.eventMoved, { stage: x.e.toLabel })}<span class="meta">${dateTime(x.at)}</span></li>`
+            ? html`<li class="thread-event"><span class="dot"></span>${eventText(x.e)}<span class="meta">${dateTime(x.at)}</span></li>`
             : html`
               <li class=${cx('thread-comment', x.c.mine && 'mine')}>
                 <div class="thread-head"><strong>${x.c.mine ? user.name : x.c.author.name}</strong>${x.c.author.team && html`<span class="tag">${x.c.author.team}</span>`}<span class="meta">${dateTime(x.at)}</span></div>
@@ -83,6 +109,12 @@ const Detail = ({ id }) => {
           <div class="row end"><button class="btn primary" disabled=${busy || !reply.trim()}>${UI.ideas.replySend}</button></div>
         </form>
       </section>
+      ${idea.canWithdraw && html`
+        <section class="danger-zone">
+          ${confirmWithdraw
+            ? html`<div class="row wrap"><span>${t(UI.ideas.withdrawConfirm)}</span><button class="btn danger" onClick=${withdraw}>${UI.ideas.withdrawYes}</button><button class="btn ghost" onClick=${() => setConfirmWithdraw(false)}>${UI.chat.cancel}</button></div>`
+            : html`<button class="btn ghost" onClick=${() => setConfirmWithdraw(true)}>${UI.ideas.withdraw}</button>`}
+        </section>`}
     </div>`
 }
 
@@ -114,7 +146,7 @@ const List = () => {
               <button class="idea-row" onClick=${() => go('ideas', i.id)}>
                 <span class="idea-main">
                   <span class="idea-title">${i.title}</span>
-                  <span class="meta"><span class="mono">#${i.id}</span> · ${ago(i.createdAt)}${i.replyCount ? ` · ${i.replyCount} ${i.replyCount === 1 ? UI.ideas.reply : UI.ideas.replyPlural}` : ''}</span>
+                  <span class="meta">${i.following && html`<span class="tag accent">${UI.ideas.following}</span> `}<span class="mono">#${i.id}</span> · ${ago(i.createdAt)}${i.replyCount ? ` · ${i.replyCount} ${i.replyCount === 1 ? UI.ideas.reply : UI.ideas.replyPlural}` : ''}</span>
                 </span>
                 <span class="idea-hours">${i.hours === null ? html`<span class="muted">${UI.board.unsized}</span>` : html`<span class="figure-sm">${num(i.hours)}</span> <span class="unit">${UI.board.hoursUnit}</span>`}</span>
                 <span class=${`stage stage-${i.stage}`}>${i.stageLabel}</span>

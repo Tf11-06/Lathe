@@ -18,11 +18,12 @@ Open http://127.0.0.1:3210. Node 20.12 or newer (`.nvmrc` pins 22).
 ```bash
 npm run check   # lint + every test
 npm run smoke   # end-to-end pass through the HTTP API
+npm run e2e     # every user flow in a browser (local Edge or Chrome)
 ```
 
 Both must pass. Automated CI is switched off for now, so run them yourself; the workflow can be started by hand from the Actions tab.
 
-If you changed anything a person sees, check it in a browser at 375px and 1280px wide, in light and dark themes, and with the keyboard only.
+If you changed anything a person sees, add or update a browser test in `e2e/flows.test.js`, look at it at 375px and 1280px wide in light and dark, try it with the keyboard only, and run `npm run screenshots` if the README images changed.
 
 ## Rules that are easy to miss
 

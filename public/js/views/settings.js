@@ -1,10 +1,51 @@
 // Settings (admins): the workspace's names, reply target, departments and
 // team; what each adapter is running on; the audit log; demo reset.
 // Edits collect in a draft and go up in one save.
-import { html, useState, useEffect, api, store, useStore, useResource, t, toast, dateTime, cx, UI } from '../lib.js'
+import { html, useState, useEffect, api, store, useStore, useResource, t, toast, dateTime, ago, cx, UI } from '../lib.js'
 import { Icon } from '../icons.js'
 
 const sameDraft = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+// People who have signed in with SSO. Changes apply at once (no save bar):
+// each is one small, audited edit.
+const People = () => {
+  const people = useResource('/api/workspace/people', { pick: d => d.people })
+  const admin = useResource('/api/workspace/admin')
+  const departments = (admin.data?.workspace.departments || []).filter(d => !d.archived)
+  const update = async (id, patch) => {
+    const res = await api.patch(`/api/workspace/people/${id}`, patch)
+    if (res.ok) {
+      people.setData(people.data.map(p => p.id === id ? res.data.person : p))
+      toast(UI.settings.saved, 'ok')
+    } else toast(res.error.message, 'error')
+  }
+  return html`
+    <${Section} id="s-sso" title=${UI.settings.people} lead=${UI.settings.peopleLead}>
+      ${people.data && people.data.length === 0 && html`<p class="empty small">${UI.settings.peopleEmpty}</p>`}
+      ${people.data && people.data.length > 0 && html`
+        <div class="table-wrap">
+          <table class="table people-table">
+            <tbody>
+              ${people.data.map(p => html`
+                <tr key=${p.id} class=${cx(p.archived && 'archived')}>
+                  <th scope="row"><span class="row-title">${p.name}</span><span class="meta">${p.email} · ${t(UI.settings.lastSeen, { when: ago(p.lastSeenAt) })}</span></th>
+                  <td>
+                    <label class="sr-only" for=${`pd-${p.id}`}>${UI.department.label}</label>
+                    <select id=${`pd-${p.id}`} class="input sm" value=${p.departmentId || ''} disabled=${p.archived} onChange=${e => e.target.value && update(p.id, { departmentId: e.target.value })}>
+                      ${!p.departmentId && html`<option value="">${UI.account.noDepartment}</option>`}
+                      ${departments.map(d => html`<option value=${d.id}>${d.name}</option>`)}
+                    </select>
+                  </td>
+                  <td class="num">
+                    ${p.archived && html`<span class="tag">${UI.settings.off}</span> `}
+                    <button type="button" class="btn sm" onClick=${() => update(p.id, { archived: !p.archived })}>${p.archived ? UI.settings.turnOn : UI.settings.turnOff}</button>
+                  </td>
+                </tr>`)}
+            </tbody>
+          </table>
+        </div>`}
+    <//>`
+}
 
 const Section = ({ id, title, lead, children }) => html`
   <section class="panel settings-section" aria-labelledby=${id}>
@@ -20,6 +61,7 @@ export const SettingsView = () => {
   const [draft, setDraft] = useState(null)
   const [saving, setSaving] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [newHoliday, setNewHoliday] = useState('')
   const saved = admin.data?.workspace || null
 
   useEffect(() => {
@@ -97,6 +139,23 @@ export const SettingsView = () => {
         </div>
       <//>
 
+      <${Section} id="s-hol" title=${UI.settings.holidays} lead=${UI.settings.holidaysLead}>
+        ${draft.holidays.length === 0 && html`<p class="muted small">${UI.settings.noHolidays}</p>`}
+        ${draft.holidays.length > 0 && html`
+          <ul class="chips">
+            ${draft.holidays.map(day => html`
+              <li class="chip">
+                <span class="mono">${day}</span>
+                <button type="button" class="chip-x" aria-label=${`${UI.settings.remove} ${day}`} onClick=${() => set({ holidays: draft.holidays.filter(d => d !== day) })}><${Icon} name="close" size=${12} /></button>
+              </li>`)}
+          </ul>`}
+        <div class="row">
+          <label class="sr-only" for="s-holiday">${UI.settings.holidayLabel}</label>
+          <input id="s-holiday" class="input short-date" type="date" value=${newHoliday} onInput=${e => setNewHoliday(e.target.value)} />
+          <button type="button" class="btn sm" disabled=${!newHoliday || draft.holidays.includes(newHoliday)} onClick=${() => { set({ holidays: [...draft.holidays, newHoliday].sort() }); setNewHoliday('') }}><${Icon} name="plus" />${UI.settings.addHoliday}</button>
+        </div>
+      <//>
+
       <${Section} id="s-dept" title=${UI.settings.departments} lead=${UI.settings.departmentsLead}>
         <ul class="edit-list">
           ${draft.departments.map((d, i) => html`
@@ -119,14 +178,19 @@ export const SettingsView = () => {
               <input id=${`m-name-${i}`} class="input grow" maxlength="60" required disabled=${m.archived} placeholder=${UI.settings.memberName} value=${m.name} onInput=${e => setItem('team', i, { name: e.target.value })} />
               <label class="sr-only" for=${`m-title-${i}`}>${UI.settings.memberTitle}</label>
               <input id=${`m-title-${i}`} class="input grow" maxlength="60" disabled=${m.archived} placeholder=${UI.settings.memberTitle} value=${m.title} onInput=${e => setItem('team', i, { title: e.target.value })} />
+              <label class="sr-only" for=${`m-email-${i}`}>${UI.settings.memberEmail}</label>
+              <input id=${`m-email-${i}`} class="input grow" type="email" maxlength="254" disabled=${m.archived} placeholder=${UI.settings.memberEmail} title=${UI.settings.memberEmailHint} value=${m.email || ''} onInput=${e => setItem('team', i, { email: e.target.value })} />
               <label class="check"><input type="checkbox" checked=${m.admin} disabled=${m.archived} onChange=${e => setItem('team', i, { admin: e.target.checked })} />${UI.settings.admin}</label>
               ${m.archived
                 ? html`<span class="tag">${UI.settings.archived}</span><button type="button" class="btn sm" onClick=${() => setItem('team', i, { archived: false })}>${UI.settings.restore}</button>`
                 : html`<button type="button" class="icon-btn" aria-label=${`${UI.settings.remove} ${m.name}`} disabled=${m.id === user.id} onClick=${() => removeItem('team', i)}><${Icon} name="trash" /></button>`}
             </li>`)}
         </ul>
-        <button type="button" class="btn sm" onClick=${() => set({ team: [...draft.team, { name: '', title: '', admin: false, archived: false }] })}><${Icon} name="plus" />${UI.settings.addMember}</button>
+        <button type="button" class="btn sm" onClick=${() => set({ team: [...draft.team, { name: '', title: '', email: '', admin: false, archived: false }] })}><${Icon} name="plus" />${UI.settings.addMember}</button>
+        <p class="hint">${UI.settings.memberEmailHint}</p>
       <//>
+
+      ${system.authProvider === 'oidc' && html`<${People} />`}
 
       <${Section} id="s-int" title=${UI.settings.integrations} lead=${UI.settings.integrationsLead}>
         <div class="table-wrap">
@@ -151,10 +215,10 @@ export const SettingsView = () => {
         </ol>
       <//>
 
-      <${Section} id="s-demo" title=${UI.settings.demoTitle} lead=${UI.settings.demoLead}>
+      <${Section} id="s-demo" title=${system.demoData ? UI.settings.demoTitle : UI.settings.dataTitle} lead=${system.demoData ? UI.settings.demoLead : UI.settings.dataLead}>
         ${confirmReset
           ? html`<div class="row wrap"><span>${UI.board.resetConfirm}</span><button type="button" class="btn danger" onClick=${reset}>${UI.board.reset}</button><button type="button" class="btn ghost" onClick=${() => setConfirmReset(false)}>${UI.chat.cancel}</button></div>`
-          : html`<div class="row wrap"><button type="button" class="btn" onClick=${() => setConfirmReset(true)}>${UI.board.reset}</button><a class="btn" href="/api/export/ideas.json" download><${Icon} name="download" />${UI.board.exportJson}</a></div>`}
+          : html`<div class="row wrap">${system.demoData && html`<button type="button" class="btn" onClick=${() => setConfirmReset(true)}>${UI.board.reset}</button>`}<a class="btn" href="/api/export/ideas.json" download><${Icon} name="download" />${UI.board.exportJson}</a><a class="btn" href="/api/export/ideas.csv" download><${Icon} name="download" />${UI.board.exportCsv}</a></div>`}
       <//>
 
       ${dirty && html`

@@ -6,6 +6,23 @@ import { Icon } from '../icons.js'
 import { STATUSES, TIME_OPTIONS, FREQUENCY_OPTIONS, OTHERS_OPTIONS, REPEATABILITY_OPTIONS, SYSTEM_OPTIONS, EFFORT_OPTIONS, findById } from '/shared/catalog.js'
 import { formatPayback } from '/shared/hours.js'
 
+const MergeDialog = ({ id, into, onCancel, onConfirm }) => {
+  const confirm = useRef(null)
+  useEffect(() => { confirm.current?.focus() }, [])
+  return html`
+    <div class="scrim" onMouseDown=${e => { if (e.target === e.currentTarget) onCancel() }}>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="merge-h" onKeyDown=${e => { if (e.key === 'Escape') { e.stopPropagation(); onCancel() } }}>
+        <h2 id="merge-h">${t(UI.drawer.mergeTitle, { id, into: into.id })}</h2>
+        <p class="muted">#${into.id} ${into.title}</p>
+        <p>${t(UI.drawer.mergeLead, { id, into: into.id })}</p>
+        <div class="row end">
+          <button type="button" class="btn ghost" onClick=${onCancel}>${UI.chat.cancel}</button>
+          <button type="button" class="btn primary" ref=${confirm} onClick=${onConfirm}>${UI.drawer.mergeConfirm}</button>
+        </div>
+      </div>
+    </div>`
+}
+
 export const ReasonDialog = ({ title, onCancel, onConfirm }) => {
   const [reason, setReason] = useState('')
   const box = useRef(null)
@@ -96,6 +113,8 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
   const [briefing, setBriefing] = useState(false)
   const [askReason, setAskReason] = useState(false)
   const [title, setTitle] = useState('')
+  const [mergeInto, setMergeInto] = useState(null)
+  const [mergeId, setMergeId] = useState('')
   const queue = useRef(Promise.resolve())
   const current = useRef(null)
   const alive = useRef(true)
@@ -106,7 +125,15 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
     if (!alive.current) return
     current.current = next
     setIdea(next)
-    setTitle(next.title)
+    // Don't overwrite a title someone is typing.
+    if (document.activeElement?.id !== 'drawer-title') setTitle(next.title)
+  }
+
+  // Every write goes through one queue, so responses land in the order the
+  // writes were made and an older response never hides a newer change.
+  const enqueue = fn => {
+    queue.current = queue.current.then(fn, fn)
+    return queue.current
   }
 
   const load = async () => {
@@ -124,8 +151,7 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
   }, [id])
 
   // One save at a time, always against the newest version we hold.
-  const save = patch => {
-    queue.current = queue.current.then(async () => {
+  const save = patch => enqueue(async () => {
       if (!current.current) return
       const res = await api.patch(`/api/ideas/${id}`, { ...patch, expectedVersion: current.current.version })
       if (res.ok) {
@@ -135,9 +161,7 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
         toast(res.status === 409 ? t(UI.board.conflict, { id }) : (res.error.message || UI.drawer.saveFailed), 'error')
         await load()
       }
-    })
-    return queue.current
-  }
+  })
 
   const setStage = stage => {
     if (stage === 'not-a-fit') setAskReason(true)
@@ -148,13 +172,16 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
     e.preventDefault()
     if (!body.trim() || posting) return
     setPosting(true)
-    const res = await api.post(`/api/ideas/${id}/comments`, { body, internal })
+    const sent = { body, internal }
+    await enqueue(async () => {
+      const res = await api.post(`/api/ideas/${id}/comments`, sent)
+      if (res.ok) {
+        setBody(current => current === sent.body ? '' : current)
+        accept(res.data.idea)
+        onChanged()
+      } else toast(res.error.message, 'error')
+    })
     setPosting(false)
-    if (res.ok) {
-      setBody('')
-      accept(res.data.idea)
-      onChanged()
-    } else toast(res.error.message, 'error')
   }
 
   const draft = async kind => {
@@ -171,10 +198,12 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
 
   const refreshBrief = async () => {
     setBriefing(true)
-    const res = await api.post(`/api/ideas/${id}/brief`)
+    await enqueue(async () => {
+      const res = await api.post(`/api/ideas/${id}/brief`)
+      if (res.ok) accept(res.data.idea)
+      else toast(res.error.message, 'error')
+    })
     setBriefing(false)
-    if (res.ok) accept(res.data.idea)
-    else toast(res.error.message, 'error')
   }
 
   const applyBrief = fields => {
@@ -186,10 +215,30 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
     save(patch)
   }
 
+  const merge = async () => {
+    const into = mergeInto
+    setMergeInto(null)
+    const res = await api.post(`/api/ideas/${id}/merge`, { intoId: into.id, expectedVersion: current.current?.version })
+    if (res.ok) {
+      toast(t(UI.drawer.merged, { id, into: into.id }), 'ok')
+      onChanged()
+      go('board', into.id)
+    } else toast(res.error.message, 'error')
+  }
+
+  const mergeByNumber = async e => {
+    e.preventDefault()
+    const target = Number(mergeId)
+    if (!Number.isInteger(target) || target === id) return
+    const res = await api.get(`/api/ideas/${target}`)
+    if (res.ok) setMergeInto({ id: res.data.idea.id, title: res.data.idea.title })
+    else toast(res.error.message, 'error')
+  }
+
   const toggleSystem = sid => save({ systems: idea.triage.systems.includes(sid) ? idea.triage.systems.filter(s => s !== sid) : [...idea.triage.systems, sid] })
 
   const onKey = e => {
-    if (e.key === 'Escape' && !askReason) onClose()
+    if (e.key === 'Escape' && !askReason && !mergeInto) onClose()
   }
 
   if (error) {
@@ -205,6 +254,8 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
 
   const sla = slaText(idea.sla)
   const pay = formatPayback(idea.payback)
+  const isOpen = Boolean(findById(STATUSES, idea.stage)?.open)
+  const canMerge = isOpen && !idea.duplicateOfIdea
 
   return html`
     <aside class="drawer" role="dialog" aria-labelledby="drawer-title" tabindex="-1" ref=${panel} onKeyDown=${onKey}>
@@ -228,6 +279,12 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
           <${Select} id="d-asg" label=${UI.drawer.assignee} value=${idea.assignee?.id} options=${team} onChange=${v => save({ assigneeId: v })} empty=${UI.board.unassigned} />
         </div>
 
+        ${idea.duplicateOfIdea && html`
+          <div class="notice row between wrap">
+            <span>${t(UI.drawer.duplicateOf, { id: idea.duplicateOfIdea.id, title: idea.duplicateOfIdea.title })}</span>
+            <button class="btn sm" onClick=${() => go('board', idea.duplicateOfIdea.id)}>${t(UI.drawer.openIdea, { id: idea.duplicateOfIdea.id })}</button>
+          </div>`}
+
         <section class="hours-block" aria-label=${UI.drawer.hours}>
           <div>
             <span class="figure">${idea.hours === null ? '–' : num(idea.hours)}</span>
@@ -235,6 +292,13 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
           </div>
           <p class="formula mono">${idea.formula || UI.drawer.unsizedHint}</p>
           ${pay && html`<p class="payback"><${Icon} name="clock" size=${14} />${pay} <span class="muted">· ${t(UI.drawer.paybackDetail, { hours: idea.payback.buildHours, x: idea.payback.leverage })}</span></p>`}
+          ${idea.stage === 'shipped' && html`
+            <div class="field measured">
+              <label for="d-measured">${UI.drawer.measuredHours}</label>
+              <input id="d-measured" class="input short" type="number" min="0" step="1" inputmode="numeric" value=${idea.measuredHours ?? ''}
+                onChange=${e => save({ measuredHours: e.target.value === '' ? null : Number(e.target.value) })} />
+              <p class="hint">${idea.measuredHours !== null && idea.hours !== null ? t(UI.drawer.measuredVs, { measured: num(idea.measuredHours), estimated: num(idea.hours) }) : UI.drawer.measuredHint}</p>
+            </div>`}
         </section>
 
         <${Brief} idea=${idea} busy=${briefing} onRefresh=${refreshBrief} onApply=${applyBrief} onDraft=${draft} />
@@ -275,6 +339,19 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
           <p class="meta">${UI.drawer.reporter} ${idea.reporter.name}${idea.source === 'api' ? ` · ${UI.drawer.viaApi}` : ''}</p>
         </section>
 
+        ${(idea.followers.length > 0 || idea.mergedFrom.length > 0) && html`
+          <section aria-labelledby="follow-h">
+            <h3 id="follow-h" class="section-title">${UI.drawer.followers}</h3>
+            <ul class="mini-list">
+              ${idea.mergedFrom.map(m => html`
+                <li>
+                  <button class="link-row" onClick=${() => go('board', m.id)}><span class="mono">#${m.id}</span> ${m.title}</button>
+                  <span class="meta">${m.department}</span>
+                </li>`)}
+              ${idea.followers.filter(f => !idea.mergedFrom.some(m => m.department === f.department)).map(f => html`<li><span>${f.name}</span><span class="meta">${f.department}</span></li>`)}
+            </ul>
+          </section>`}
+
         ${idea.similar.length > 0 && html`
           <section aria-labelledby="sim-h">
             <h3 id="sim-h" class="section-title">${UI.assist.similar}</h3>
@@ -283,9 +360,17 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
                 <li>
                   <button class="link-row" onClick=${() => go('board', s.id)}><span class="mono">#${s.id}</span> ${s.title}</button>
                   <span class="meta">${s.department} · ${s.stageLabel}${s.hours === null ? '' : ` · ${num(s.hours)} ${UI.board.hoursUnit}`}</span>
+                  ${canMerge && s.stage !== 'not-a-fit' && html`<button class="btn sm" onClick=${() => setMergeInto({ id: s.id, title: s.title })}>${UI.drawer.merge}</button>`}
                 </li>`)}
             </ul>
           </section>`}
+
+        ${canMerge && html`
+          <form class="row merge-by-id" onSubmit=${mergeByNumber}>
+            <label for="d-merge" class="muted small">${UI.drawer.mergeById}</label>
+            <input id="d-merge" class="input short" inputmode="numeric" aria-label=${UI.drawer.mergeByIdLabel} value=${mergeId} onInput=${e => setMergeId(e.target.value.replace(/\D/g, ''))} />
+            <button class="btn sm" disabled=${!mergeId || Number(mergeId) === id}>${UI.drawer.mergeGo}</button>
+          </form>`}
 
         <section>
           <div class="tabs" role="tablist">
@@ -348,6 +433,7 @@ export const Drawer = ({ id, team, onClose, onChanged }) => {
         </section>
       </div>
 
+      ${mergeInto && html`<${MergeDialog} id=${idea.id} into=${mergeInto} onCancel=${() => setMergeInto(null)} onConfirm=${merge} />`}
       ${askReason && html`<${ReasonDialog} title=${idea.title} onCancel=${() => setAskReason(false)} onConfirm=${reason => { setAskReason(false); save({ stage: 'not-a-fit', reason }) }} />`}
     </aside>`
 }

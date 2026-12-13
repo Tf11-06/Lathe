@@ -1,28 +1,29 @@
 # Roadmap
 
-Deliberately not built yet. Each has a reason. Shipped work is in [CHANGELOG.md](../CHANGELOG.md).
+What is deliberately not built yet, and why. Shipped work is in [CHANGELOG.md](../CHANGELOG.md).
 
-## Before real employees use it
-- [ ] **SSO adapter** (OIDC or a Teams tab token). The demo picker refuses `NODE_ENV=production` until this exists. docs/DEPLOYING.md has the recipe.
-- [ ] **Run a real model provider against a live endpoint.** Claude and the OpenAI-compatible provider are tested with fake clients only. Then build an eval set of about 50 de-identified one-liners for sizing extraction and brief quality.
-- [ ] **Decide identity:** with SSO, does an idea show the person or only the department?
+## Before a large rollout
+- [ ] **Run single sign-on against your real provider.** It is tested end to end against a fake provider (unit, API and browser tests), not yet against a live one.
+- [ ] **Run a real model provider against a live endpoint.** Claude and the OpenAI-compatible provider are tested with fake clients only. Then build an evaluation set of about 50 de-identified one-line ideas for sizing extraction and brief quality.
 - [ ] **Trademark check on the name** before selling.
 
-## Beyond a single-instance pilot
-- [ ] Database store adapter with a transaction per `mutate` (the JSON store is one process, one file).
-- [ ] Shared rate-limit store, or limits in the proxy.
-- [ ] Persist chat sessions (they live in memory and reset on restart).
+## Integrations
+- [ ] Microsoft Teams sign-in adapter (Teams SSO token per request), so the Teams tab template works inside Teams.
+- [ ] Notifier adapter for email or chat (today: the in-app inbox).
+- [ ] Idea importer (CSV), for moving an existing backlog in.
+
+## Scale
+- [ ] Database store adapter with one transaction per `mutate` (today: one JSON file, one process).
+- [ ] Shared rate-limit store, or limits in the proxy, for several instances.
+- [ ] Persist chat sessions (today they live in memory; the client restores the text after a restart).
 - [ ] Multi-tenant workspaces. Out of scope so far; the workspace record is the seam.
+- [ ] Server-sent events instead of polling, if polling load ever matters.
 
 ## Product
-- [ ] Notifier adapter for chat or email (today: in-app inbox).
-- [ ] "Add my voice" on a similar idea, so a second department raises the headcount instead of filing a duplicate.
-- [ ] Holiday calendar for the reply clock.
-- [ ] Measured hours after shipping, to compare with the estimate.
-- [ ] Embedding-based similarity (today: token overlap, which misses paraphrases that share no words).
-- [ ] Idea importer (CSV).
+- [ ] "Me too" for requesters: say you have the same task without filing it again (today the team merges duplicates).
+- [ ] Embedding-based similarity (today: weighted word overlap, which misses paraphrases that share no words).
+- [ ] Per-department or per-person reply targets.
 
 ## Engineering
-- [ ] Browser end-to-end suite. The UI was verified by hand in a real browser at four widths and two themes; the API has 201 automated tests.
-- [ ] Server-sent events instead of polling, if polling load ever matters.
-- [ ] Automated accessibility checks in CI.
+- [ ] Automated accessibility audit (axe) in the browser suite; today it checks names, labels, headings and duplicate ids.
+- [ ] Visual regression on the generated screenshots.

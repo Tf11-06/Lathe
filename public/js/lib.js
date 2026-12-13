@@ -114,7 +114,11 @@ export const useResource = (url, { everyMs = 0, pick = d => d } = {}) => {
       if (timer) clearInterval(timer)
     }
   }, [url])
-  const setData = data => setBox({ data, error: null, loading: false })
+  // A local update wins over any poll already in flight.
+  const setData = data => {
+    seq.current += 1
+    setBox({ data, error: null, loading: false })
+  }
   return { ...box, reload, setData }
 }
 

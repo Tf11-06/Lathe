@@ -1,16 +1,17 @@
 // Automation-team routes (the router is mounted behind requireTeam).
 import express from 'express'
-import { updateIdea, addComment, findTicket, audit } from '../lib/ideas.js'
+import { updateIdea, addComment, findTicket, audit, mergeIdea } from '../lib/ideas.js'
 import { toCardView, toTeamView, toAssistIdea } from '../lib/views.js'
 import { computeMetrics, computeImpact } from '../lib/metrics.js'
 import { toCsv, toExportRecord } from '../lib/export.js'
 import { REPLY_KINDS, ASSIST_LIMITS } from '../lib/assist.js'
 import { STATUSES, findById } from '../../shared/catalog.js'
-import { notFound, invalid } from '../lib/errors.js'
+import { notFound, invalid, appError } from '../lib/errors.js'
+import { isAdmin } from '../adapters/directory/workspace.js'
 
-const PATCHABLE = ['expectedVersion', 'stage', 'reason', 'assigneeId', 'title', 'timeEach', 'frequency', 'others', 'headcount', 'systems', 'repeatability', 'effort']
+const PATCHABLE = ['expectedVersion', 'stage', 'reason', 'assigneeId', 'title', 'timeEach', 'frequency', 'others', 'headcount', 'systems', 'repeatability', 'effort', 'measuredHours']
 
-export const teamRoutes = ({ store, directory, clock, viewCtx, intake, llm, briefIdea }) => {
+export const teamRoutes = ({ config, store, directory, clock, viewCtx, intake, llm, briefIdea }) => {
   const router = express.Router()
 
   const existing = id => {
@@ -60,6 +61,15 @@ export const teamRoutes = ({ store, directory, clock, viewCtx, intake, llm, brie
       isTeam: true
     }))
     res.json({ idea: toTeamView(updated, viewCtx()) })
+  })
+
+  // Folds this idea into another one it duplicates. Returns the original.
+  router.post('/ideas/:id/merge', async (req, res) => {
+    const body = req.body ?? {}
+    const ticket = existing(req.params.id)
+    const into = existing(body.intoId)
+    await store.mutate(state => mergeIdea(state, ticket.id, into.id, { by: req.user, now: clock(), expectedVersion: body.expectedVersion }))
+    res.json({ idea: toTeamView(existing(into.id), viewCtx()), merged: toTeamView(existing(ticket.id), viewCtx()) })
   })
 
   // ---- assistant ----------------------------------------------------------
@@ -139,6 +149,9 @@ export const teamRoutes = ({ store, directory, clock, viewCtx, intake, llm, brie
   })
 
   router.post('/admin/reset', async (req, res) => {
+    // Never on a real workspace: this replaces every idea with demo data.
+    if (!config.demoData) throw appError('DEMO_ONLY', 403)
+    if (!isAdmin(req.user)) throw appError('FORBIDDEN_ROLE', 403)
     await store.reset()
     await store.mutate(state => audit(state, { actor: req.user, action: 'demo.reset', detail: 'Demo data restored', now: clock() }))
     // Ticket ids restart, so open conversations would point at the wrong ideas.

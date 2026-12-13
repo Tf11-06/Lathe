@@ -8,6 +8,7 @@
 
 - [ ] `npm run check` passes
 - [ ] `npm run smoke` passes
+- [ ] `npm run e2e` passes
 - [ ] UI changes checked in a browser at 375px and 1280px, light and dark, keyboard only (or: no UI change)
 
 ## Rules

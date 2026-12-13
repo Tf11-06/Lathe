@@ -11,11 +11,81 @@ import { Palette } from './views/palette.js'
 
 const loadSession = async () => {
   const res = await api.get('/api/auth/me')
-  if (res.ok) store.set({ ready: true, user: res.data.user, workspace: res.data.workspace, ai: res.data.ai, aiModel: res.data.aiModel || null })
+  if (res.ok) {
+    store.set({ ready: true, user: res.data.user, workspace: res.data.workspace, ai: res.data.ai, aiModel: res.data.aiModel || null, auth: res.data.auth, signInLabel: res.data.signInLabel, demoData: res.data.demoData, departments: res.data.departments || [] })
+  }
   else store.set({ ready: true, user: null, bootError: res.error.message })
 }
 
 // ---- sign-in --------------------------------------------------------------
+
+// A sign-in error comes back from the identity provider as ?signin_error=.
+// Read it once, then take it out of the address bar.
+const takeSignInError = () => {
+  const params = new URLSearchParams(location.search)
+  const code = params.get('signin_error')
+  if (code) {
+    params.delete('signin_error')
+    const query = params.toString()
+    history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`)
+  }
+  return code ? (UI.signIn.errors[code] || UI.signIn.errors.failed) : ''
+}
+
+const SsoSignIn = () => {
+  const { signInLabel } = useStore()
+  const [error] = useState(takeSignInError)
+  const start = () => {
+    location.href = `/api/auth/oidc/start?returnTo=${encodeURIComponent(location.hash || '')}`
+  }
+  return html`
+    <main class="signin" id="main">
+      <div class="signin-card">
+        <div class="signin-brand"><${Mark} size=${28} /><span>${UI.appName}</span></div>
+        <h1>${t(UI.signIn.ssoTitle)}</h1>
+        <p class="lead">${UI.signIn.ssoLead}</p>
+        ${error && html`<p class="notice" role="alert">${error}</p>`}
+        <button class="btn primary large" onClick=${start}>${t(UI.signIn.ssoButton, { provider: signInLabel })}</button>
+      </div>
+    </main>`
+}
+
+// Shown once to someone signed in with SSO who has no department yet, and
+// from the account menu to change it.
+export const DepartmentPicker = ({ onDone, onCancel }) => {
+  const { departments, user } = useStore()
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async e => {
+    e.preventDefault()
+    if (!value) return
+    setBusy(true)
+    const res = await api.post('/api/auth/department', { departmentId: value })
+    setBusy(false)
+    if (res.ok) {
+      store.set({ user: { ...user, ...res.data.user, needsDepartment: false } })
+      onDone?.()
+    } else toast(res.error.message, 'error')
+  }
+  const body = html`
+    <form class=${onCancel ? 'dialog' : 'signin-card'} onSubmit=${save} role=${onCancel ? 'dialog' : null} aria-modal=${onCancel ? 'true' : null} aria-labelledby="dept-h">
+      ${!onCancel && html`<div class="signin-brand"><${Mark} size=${28} /><span>${UI.appName}</span></div>`}
+      <h1 id="dept-h" class=${onCancel ? 'dialog-title' : null}>${UI.department.title}</h1>
+      <p class="lead">${t(UI.department.lead)}</p>
+      <label class="sr-only" for="dept-pick">${UI.department.label}</label>
+      <select id="dept-pick" class="input" value=${value} onChange=${e => setValue(e.target.value)}>
+        <option value="">${UI.department.placeholder}</option>
+        ${departments.map(d => html`<option value=${d.id}>${d.name}</option>`)}
+      </select>
+      <div class="row end">
+        ${onCancel && html`<button type="button" class="btn ghost" onClick=${onCancel}>${UI.chat.cancel}</button>`}
+        <button class="btn primary" disabled=${!value || busy}>${UI.department.save}</button>
+      </div>
+    </form>`
+  return onCancel
+    ? html`<div class="scrim" onMouseDown=${e => { if (e.target === e.currentTarget) onCancel() }} onKeyDown=${e => { if (e.key === 'Escape') onCancel() }}>${body}</div>`
+    : html`<main class="signin" id="main">${body}</main>`
+}
 
 const SignIn = () => {
   useStore()
@@ -105,7 +175,7 @@ const Inbox = ({ user }) => {
   const openItem = n => {
     setOpen(false)
     api.post('/api/notifications/read', { ids: [n.id] }).then(feed.reload)
-    go(user.team && n.type !== 'status' && n.type !== 'reply' ? 'board' : 'ideas', n.ticketId)
+    go(user.team && !['status', 'reply'].includes(n.type) ? 'board' : 'ideas', n.ticketId)
   }
 
   return html`
@@ -139,7 +209,9 @@ const Inbox = ({ user }) => {
 const AccountMenu = ({ user }) => {
   const [open, setOpen] = useState(false)
   const [theme, setTheme] = useState(currentTheme())
+  const [picking, setPicking] = useState(false)
   const wrap = useRef(null)
+  const sso = user.id.startsWith('p-')
 
   useEffect(() => {
     const onDown = e => { if (open && wrap.current && !wrap.current.contains(e.target)) setOpen(false) }
@@ -167,7 +239,7 @@ const AccountMenu = ({ user }) => {
     <div class="popover-wrap account" ref=${wrap}>
       <button class="account-btn" aria-label=${`${UI.account.menu}: ${user.name}`} aria-expanded=${open} onClick=${() => setOpen(!open)}>
         <span class="avatar">${user.initials}</span>
-        <span class="account-text"><strong>${user.name}</strong><span>${user.team ? user.title : UI.account.byDepartment}</span></span>
+        <span class="account-text"><strong>${user.name}</strong><span>${user.team ? user.title : (sso ? (user.department || UI.account.noDepartment) : UI.account.byDepartment)}</span></span>
       </button>
       ${open && html`
         <div class="popover menu up" role="dialog" aria-label=${UI.account.menu}>
@@ -179,8 +251,10 @@ const AccountMenu = ({ user }) => {
                 ${UI.account[value]}
               </label>`)}
           </fieldset>
+          ${sso && html`<button class="menu-item" onClick=${() => { setOpen(false); setPicking(true) }}>${UI.department.change}</button>`}
           <button class="menu-item" onClick=${signOut}>${UI.account.signOut}</button>
         </div>`}
+      ${picking && html`<${DepartmentPicker} onDone=${() => setPicking(false)} onCancel=${() => setPicking(false)} />`}
     </div>`
 }
 
@@ -195,7 +269,7 @@ const NAV = [
 ]
 
 const Shell = () => {
-  const { user, workspace, route, ai, toasts } = useStore()
+  const { user, workspace, route, ai, toasts, demoData } = useStore()
   const items = NAV.filter(n => (!n.team || user.team) && (!n.admin || user.admin))
   const current = items.some(n => n.name === route.name) ? route.name : homeFor(user)
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -234,7 +308,7 @@ const Shell = () => {
         </nav>
         <div class="side-foot">
           <div class="chips">
-            <span class="chip quiet" title=${UI.demoNote}>${UI.demoChip}</span>
+            ${demoData && html`<span class="chip quiet" title=${UI.demoNote}>${UI.demoChip}</span>`}
             <span class="chip quiet"><${Icon} name="spark" size=${12} />${t(UI.aiBadge, { provider: UI.assist.providers[ai] || ai })}</span>
           </div>
           <${AccountMenu} user=${user} />
@@ -261,7 +335,7 @@ const Shell = () => {
 }
 
 const App = () => {
-  const { ready, user, workspace, bootError } = useStore()
+  const { ready, user, workspace, bootError, auth } = useStore()
   useEffect(() => {
     const onHash = () => store.set({ route: parseRoute() })
     window.addEventListener('hashchange', onHash)
@@ -273,12 +347,13 @@ const App = () => {
     if (workspace) document.title = `${UI.appName} · ${workspace.companyName}`
   }, [workspace?.companyName])
   useEffect(() => {
-    if (user && !store.get().route.name) go(homeFor(user))
-  }, [user?.id])
+    if (user && !user.needsDepartment && !store.get().route.name) go(homeFor(user))
+  }, [user?.id, user?.needsDepartment])
 
   let body = html`<div class="boot" role="status">${UI.loading}</div>`
   if (ready && bootError && !workspace) body = html`<div class="boot" role="alert">${bootError} <button class="btn" onClick=${loadSession}>${UI.retry}</button></div>`
-  else if (ready && !user) body = html`<${SignIn} />`
+  else if (ready && !user) body = auth === 'oidc' ? html`<${SsoSignIn} />` : html`<${SignIn} />`
+  else if (ready && user.needsDepartment) body = html`<${DepartmentPicker} />`
   else if (ready) body = html`<${Shell} />`
   return body
 }

@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
-import { defaultWorkspace } from './workspace.js'
+import { defaultWorkspace, blankWorkspace } from './workspace.js'
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 export const emptyState = () => ({
   schemaVersion: SCHEMA_VERSION,
@@ -15,6 +15,7 @@ export const emptyState = () => ({
   notifications: [],
   idempotency: {},
   audit: [],
+  people: [],
   workspace: defaultWorkspace()
 })
 
@@ -23,6 +24,7 @@ export const isValidState = state => Boolean(state) &&
   Array.isArray(state.tickets) &&
   Array.isArray(state.notifications) &&
   Array.isArray(state.audit) &&
+  Array.isArray(state.people) &&
   typeof state.idempotency === 'object' &&
   Boolean(state.workspace) && Array.isArray(state.workspace.departments) && Array.isArray(state.workspace.team) &&
   Number.isInteger(state.nextTicketId)
@@ -41,8 +43,12 @@ const readJson = file => {
 // Upgrades an older data file in place. Each step is additive, so a file
 // written by an older version keeps every idea, reply and setting.
 //   1 → 2: audit log, build effort in triage, assistant brief per idea.
+//   2 → 3: single sign-on people, team emails, holidays, followers,
+//          merged duplicates, measured hours.
 function migrate (state) {
   if (state && state.schemaVersion === 1 && Array.isArray(state.tickets)) {
+    // The first files had no workspace record at all.
+    state.workspace = state.workspace || blankWorkspace()
     state.audit = []
     state.nextAuditId = 1
     state.tickets.forEach(t => {
@@ -50,6 +56,17 @@ function migrate (state) {
       t.ai = t.ai || null
     })
     state.schemaVersion = 2
+  }
+  if (state && state.schemaVersion === 2 && Array.isArray(state.tickets) && state.workspace) {
+    state.people = []
+    state.workspace.holidays = state.workspace.holidays || []
+    ;(state.workspace.team || []).forEach(m => { m.email = m.email || '' })
+    state.tickets.forEach(t => {
+      t.followers = t.followers || []
+      t.duplicateOf = t.duplicateOf || null
+      t.measuredHours = t.measuredHours ?? null
+    })
+    state.schemaVersion = 3
   }
   return state
 }

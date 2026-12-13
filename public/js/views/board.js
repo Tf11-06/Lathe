@@ -56,6 +56,7 @@ const Card = ({ card, now, selected, onOpen, onMove, onNav }) => {
           ? html`<span class="muted">${UI.board.unsized}</span>`
           : html`<span class="figure-sm">${num(card.hours)}</span><span class="unit">${UI.board.hoursUnit}</span>`}</span>
         ${card.effort && html`<span class="tag" title=${formatPayback(card.payback) || findById(EFFORT_OPTIONS, card.effort).label}>${findById(EFFORT_OPTIONS, card.effort).short}</span>`}
+        ${card.followerCount > 0 && html`<span class="tag accent" title=${t(UI.board.followers, { n: card.followerCount })}>+${card.followerCount}<span class="sr-only"> ${t(UI.board.followers, { n: card.followerCount })}</span></span>`}
         <${Sla} sla=${card.sla} />
         <span class="grow"></span>
         ${card.submitterReplied && html`<span class="reply-flag" title=${UI.board.submitterReplied}><${Icon} name="reply" size=${14} /><span class="sr-only">${UI.board.submitterReplied}</span></span>`}

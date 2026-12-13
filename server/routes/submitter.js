@@ -1,30 +1,40 @@
-// Everything a signed-in employee can do with their OWN ideas. Someone
-// else's idea returns 404 (not 403) so ids can't be probed.
+// Everything a signed-in employee can do with their own ideas, and with ideas
+// they follow (their duplicate was merged into one). Any other idea returns
+// 404 (not 403) so ids can't be probed.
 import express from 'express'
-import { createIdea, addComment, findTicket, markNotificationsRead } from '../lib/ideas.js'
+import { createIdea, addComment, findTicket, markNotificationsRead, withdrawIdea } from '../lib/ideas.js'
 import { toSubmitterView, toSubmitterSummary, toNotificationView } from '../lib/views.js'
 import { notFound } from '../lib/errors.js'
-import { isTeam } from '../adapters/directory/mock.js'
+import { isTeam } from '../adapters/directory/workspace.js'
 
-export const submitterRoutes = ({ store, directory, llm, clock, viewCtx, briefInBackground }) => {
+export const submitterRoutes = ({ store, directory, llm, clock, viewCtx, briefInBackground, requireDepartment }) => {
   const router = express.Router()
+
+  const canSee = (ticket, userId) => ticket.reporterId === userId || (ticket.followers || []).includes(userId)
+  const ctxFor = req => ({ ...viewCtx(), viewerId: req.user.id })
 
   const ownTicket = (req) => {
     const ticket = findTicket(store.read(), req.params.id)
-    if (!ticket || ticket.reporterId !== req.user.id) throw notFound()
+    if (!ticket || !canSee(ticket, req.user.id)) throw notFound()
     return ticket
   }
 
   router.get('/my/ideas', (req, res) => {
     const ideas = store.read().tickets
-      .filter(t => t.reporterId === req.user.id)
+      .filter(t => canSee(t, req.user.id))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(t => toSubmitterSummary(t, viewCtx()))
+      .map(t => toSubmitterSummary(t, ctxFor(req)))
     res.json({ ideas })
   })
 
   router.get('/my/ideas/:id', (req, res) => {
-    res.json({ idea: toSubmitterView(ownTicket(req), viewCtx()) })
+    res.json({ idea: toSubmitterView(ownTicket(req), ctxFor(req)) })
+  })
+
+  router.post('/my/ideas/:id/withdraw', async (req, res) => {
+    const ticket = ownTicket(req)
+    const updated = await store.mutate(state => withdrawIdea(state, ticket.id, { by: req.user, now: clock(), team: directory.team() }))
+    res.json({ idea: toSubmitterView(updated, ctxFor(req)) })
   })
 
   router.post('/my/ideas/:id/comments', async (req, res) => {
@@ -38,13 +48,13 @@ export const submitterRoutes = ({ store, directory, llm, clock, viewCtx, briefIn
       isTeam: false,
       team: directory.team()
     }))
-    res.json({ idea: toSubmitterView(updated, viewCtx()) })
+    res.json({ idea: toSubmitterView(updated, ctxFor(req)) })
   })
 
   // Direct filing: { text, sizing: { timeEach, frequency, others },
   // idempotencyKey }. A company's own chat bot, form or workflow tool can
   // call this instead of the built-in chat.
-  router.post('/tickets', async (req, res) => {
+  router.post('/tickets', requireDepartment, async (req, res) => {
     const body = req.body ?? {}
     const text = typeof body.text === 'string' ? body.text : ''
     const title = text ? await llm.summarize(text) : ''
@@ -59,7 +69,7 @@ export const submitterRoutes = ({ store, directory, llm, clock, viewCtx, briefIn
       team: directory.team()
     }))
     briefInBackground(ticket.id)
-    res.status(201).json({ idea: toSubmitterView(ticket, viewCtx()) })
+    res.status(201).json({ idea: toSubmitterView(ticket, ctxFor(req)) })
   })
 
   // In-app notifications. Clients poll with ?since=<last id>; a chat or email

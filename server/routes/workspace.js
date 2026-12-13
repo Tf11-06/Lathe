@@ -6,10 +6,11 @@ import { applyWorkspacePatch, publicWorkspace, adminWorkspace } from '../lib/wor
 import { audit } from '../lib/ideas.js'
 import { toAuditView } from '../lib/views.js'
 import { appError } from '../lib/errors.js'
-import { isAdmin } from '../adapters/directory/mock.js'
+import { isAdmin } from '../adapters/directory/workspace.js'
+import { updatePerson, toPersonView } from '../lib/people.js'
 
-const EDITABLE = ['companyName', 'teamName', 'assistantName', 'replyTargetDays', 'departments', 'team']
-const FIELD_LABELS = { companyName: 'company name', teamName: 'team name', assistantName: 'assistant name', replyTargetDays: 'reply target', departments: 'departments', team: 'team members' }
+const EDITABLE = ['companyName', 'teamName', 'assistantName', 'replyTargetDays', 'holidays', 'departments', 'team']
+const FIELD_LABELS = { companyName: 'company name', teamName: 'team name', assistantName: 'assistant name', replyTargetDays: 'reply target', holidays: 'holidays', departments: 'departments', team: 'team members' }
 
 export const workspaceRoutes = ({ store, requireUser, clock, llm, auth, directory, config, version }) => {
   const router = express.Router()
@@ -30,14 +31,34 @@ export const workspaceRoutes = ({ store, requireUser, clock, llm, auth, director
         version,
         adapters: [
           { id: 'ai', name: llm.name, detail: llm.model || 'Deterministic, no network', live: llm.name !== 'mock' },
-          { id: 'auth', name: auth.name, detail: 'Demo account picker', live: false },
+          { id: 'auth', name: auth.name, detail: auth.name === 'oidc' ? `Single sign-on: ${config.auth.oidc.issuer}` : 'Demo account picker', live: auth.name === 'oidc' },
           { id: 'directory', name: directory.name, detail: 'Departments and team from these settings', live: true },
           { id: 'store', name: 'json-file', detail: 'Single file, single process', live: true },
           { id: 'notify', name: 'in-app', detail: 'Inbox, polled', live: true }
         ],
-        businessTz: config.businessTz
+        businessTz: config.businessTz,
+        authProvider: auth.name,
+        demoData: config.demoData
       }
     })
+  })
+
+  // People who have signed in with SSO: admins can move them to another
+  // department or turn their sign-in off.
+  router.get('/people', requireUser, requireAdmin, (req, res) => {
+    const state = store.read()
+    res.json({ people: state.people.map(p => toPersonView(p, state.workspace)).sort((a, b) => a.name.localeCompare(b.name)) })
+  })
+
+  router.patch('/people/:id', requireUser, requireAdmin, async (req, res) => {
+    const body = req.body ?? {}
+    const patch = Object.fromEntries(['departmentId', 'archived'].filter(k => k in body).map(k => [k, body[k]]))
+    const person = await store.mutate(state => {
+      const updated = updatePerson(state, req.params.id, patch)
+      audit(state, { actor: req.user, action: 'people.update', detail: `${updated.email || updated.name}: ${Object.keys(patch).join(', ')}`, now: clock() })
+      return updated
+    })
+    res.json({ person: toPersonView(person, store.read().workspace) })
   })
 
   router.get('/audit', requireUser, requireAdmin, (req, res) => {

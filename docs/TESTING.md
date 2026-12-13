@@ -7,6 +7,7 @@ npm test        # Jest: unit and HTTP API tests (about 200)
 npm run lint    # ESLint
 npm run check   # both; run before every commit
 npm run smoke   # the full story through the real HTTP API, on a throwaway data file
+npm run e2e     # every user flow in a real browser (local Edge or Chrome)
 ```
 
 The CI workflow (`.github/workflows/ci.yml`) runs lint, tests, smoke and a production dependency audit on Node 20 and 22. It is **manual only** for now: nothing runs on push or pull request. Start it from the Actions tab with "Run workflow"; the file says how to turn the automatic triggers back on.
@@ -24,6 +25,9 @@ The CI workflow (`.github/workflows/ci.yml`) runs lint, tests, smoke and a produ
 | `test/assist.test.js` | Built-in brief, replies and answers; output cleaning; similarity; payback; rate limiter; the Claude provider with a fake SDK client |
 | `test/api.test.js` | The HTTP API: the sample conversation, access control, triage, request hygiene, department sign-in, Impact, Settings |
 | `test/assist-api.test.js` | Assistant routes, the audit log, CSP and rate limits over HTTP, startup checks, data-file upgrade |
+| `test/sso.test.js` | OpenID Connect against a fake provider: the full sign-in, department choice, team and admin matching, people admin, every refused callback (state, nonce, audience, issuer, expiry, signature, provider down), ID token algorithms, startup checks |
+| `test/features.test.js` | Merging duplicates and followers, withdrawing, measured hours, holidays, team emails, the schema 3 upgrade |
+| `e2e/flows.test.js` | Every user flow in a browser: chat filing and withdrawal, keyboard and drag moves, the triage drawer, what a requester can and can't see, merging, search and ask, list and filters, Impact and Settings, phone layouts, themes, SSO with a fake provider on localhost |
 | `scripts/smoke.js` | One end-to-end story: file an idea by chat, triage it, reply, check the requester's view, use the assistant, check hardening |
 
 ## How the tests are built
@@ -42,9 +46,17 @@ The CI workflow (`.github/workflows/ci.yml`) runs lint, tests, smoke and a produ
 - A change to the stored shape: a test that loads a file in the old shape and checks the upgrade.
 - A new assistant feature: a test of its cleaner with hostile input (unknown ids, oversized lists, wrong types), and a fake-client test of the provider call.
 
+## Browser tests
+
+`npm run e2e` starts a fresh server for each test and drives it with `playwright-core` in the Edge or Chrome already on the machine (nothing is downloaded). Choose the browser with `E2E_CHANNEL=msedge|chrome`, or `E2E_BROWSER_PATH=/path/to/chromium`; watch it with `E2E_HEADED=1`.
+
+Every test fails on any browser console error or uncaught exception (expected 4xx responses the app handles are allowed), and the main pages are checked for one `h1`, named controls, labelled fields, no duplicate ids, and no sideways scrolling on a phone.
+
+`npm run screenshots` uses the same harness to regenerate `docs/images`.
+
 ## Checking the interface by hand
 
-There is no browser test suite yet ([roadmap](ROADMAP.md)). Before a release, run `npm run preview` and check:
+The browser suite covers the flows below; a person should still look before a release. Run `npm run preview` and check:
 
 1. Requester: file the sample idea (Procurement, "I rebuild the daily vendor backorder list in Excel from three emails", 15–30 min, Skip, Send it) and see about 94 hours a year.
 2. Team: move it with the mouse and with Shift+→; open it; apply the brief; draft and post a reply; post an internal note.

@@ -1,76 +1,121 @@
 # Deploying
 
-Lathe runs complete on one machine with local stand-ins. This page says what has to change before real employees use it, and how to write each adapter. Nothing here has been run in production; treat it as the plan, not a record.
+How to run Lathe for real people: single sign-on, a server or container, a reverse proxy, and the first sign-in. For day-to-day running see [OPERATIONS.md](OPERATIONS.md); for every setting see [CONFIGURATION.md](CONFIGURATION.md).
 
-## What is production-ready and what is not
+## What is ready, and what to know first
 
 | Area | State |
 |---|---|
-| Intake flow, hours formula, reply clock, access control, audit log | Built and tested |
-| Strict CSP, CSRF check, host allowlist, rate limiting, graceful shutdown, readiness probe | Built and tested |
-| Assistant on real models (Claude, OpenAI-compatible) | Built, tested with fake clients, **not yet run against a live endpoint** |
-| Sign-in | **Demo only.** The server refuses `NODE_ENV=production` until an SSO adapter replaces it |
-| Store | **Single process, single file.** Fine for a pilot behind one instance; replace before scaling out |
-| Notifications | In-app only |
+| Intake, pipeline, reply clock, merge, Impact, Settings, audit log | Built and tested |
+| Single sign-on (OpenID Connect) | Built and tested against a fake provider, in unit tests and in the browser. **Try it with your own provider before rollout**: this repository has not been run against a real one |
+| Assistant on Claude or an OpenAI-compatible endpoint | Built and tested with fake clients. **Not yet run against a live endpoint** |
+| Store | One JSON file, one process. Right for one team and thousands of ideas behind a single instance; not for several instances |
+| Notifications | In-app inbox only. Email or chat delivery is a small adapter (below) |
 
-The two blockers for a real rollout are sign-in and, beyond a pilot, the store.
+## 1. Register Lathe with your identity provider
 
-## Running it
+Lathe uses the OpenID Connect authorization code flow with PKCE. Create a **web application** with:
+
+- **Redirect URI:** `https://<your host>/api/auth/oidc/callback`
+- **Scopes:** `openid profile email`
+- A **client secret**
+
+Then note the issuer, client id and secret.
+
+| Provider | Issuer (`OIDC_ISSUER`) | Notes |
+|---|---|---|
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` (your tenant id, never `common`) | App registrations → New registration → Web, single tenant. Entra doesn't send `email_verified`, so set `OIDC_TRUST_EMAIL=true`; that is safe here because your admins set every address in your tenant. To fill departments automatically, add the optional `department` claim and set `OIDC_DEPARTMENT_CLAIM=department` |
+| Okta | `https://<your-org>.okta.com` (or your custom authorization server) | Applications → Create → OIDC → Web Application, grant type Authorization Code |
+| Google Workspace | `https://accounts.google.com` | Google Cloud console → Credentials → OAuth client ID → Web application. Set the consent screen to Internal so only your domain can sign in |
+| Auth0 | `https://<tenant>.auth0.com` | Applications → Regular Web Application |
+| Keycloak | `https://<host>/realms/<realm>` | Client authentication on, standard flow on |
+
+The client secret is sent with HTTP Basic auth by default; set `OIDC_TOKEN_AUTH=post` if your provider wants it in the form body.
+
+**How emails are trusted.** Team members and listed admins are recognized by email, so Lathe only uses an email the provider has verified (`email_verified: true`), unless you set `OIDC_TRUST_EMAIL=true` for a single-tenant provider (above). The first identity to sign in as a team member is then bound to that member: another account claiming the same address later is refused until an admin changes the member's email. Without a usable email, a person still signs in, as a requester.
+
+**Who can sign in is decided by your provider.** Anyone your provider lets through can file ideas, so restrict the app to your organization there (assignment required in Entra, an Internal consent screen in Google, group assignment in Okta).
+
+## 2. Configure
 
 ```bash
-docker build -t lathe .
-docker run -p 3210:3210 -v lathe-data:/app/data -e HOST=0.0.0.0 -e SESSION_SECRET=<32+ random bytes> lathe
+NODE_ENV=production
+AUTH_PROVIDER=oidc
+PUBLIC_URL=https://lathe.example.com
+OIDC_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
+OIDC_CLIENT_ID=<client id>
+OIDC_CLIENT_SECRET=<client secret>
+OIDC_PROVIDER_NAME=Microsoft
+OIDC_TRUST_EMAIL=true          # Entra, single tenant only (see above)
+SESSION_SECRET=<32+ random characters, kept secret>
+LATHE_ADMIN_EMAILS=you@example.com
+BUSINESS_TZ=America/Chicago
 ```
 
-Behind a TLS-terminating proxy set `TRUST_PROXY=1` and add the public hostname to `ALLOWED_HOSTS`. Without both, the Origin check (https vs http) and the Host check refuse requests. With `TRUST_PROXY` set, responses over HTTPS carry HSTS.
+Generate a session secret with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
 
-- Liveness: `GET /api/health`. Readiness: `GET /api/ready`.
-- Logs are one JSON object per line on stdout, each request tagged with the id returned in `x-request-id`.
-- Back up the data file (`data/lathe.json`); the store keeps the previous good write beside it as `.bak`.
-- An older data file is upgraded in place on load (`migrate()` in `server/lib/json-store.js`).
+The server checks this before it listens and stops with a plain message if anything is missing or unsafe: an http `PUBLIC_URL` in production, a short secret, a missing provider setting. With single sign-on the workspace starts **empty** (no demo data) and can never be reset to demo data.
 
-## Adapters
+## 3. Run
 
-Each adapter keeps the function names and return shapes of its stand-in. Paths are relative to `server/`.
+**Docker Compose** (reads `.env` beside `compose.yaml`):
 
-### Sign-in (`adapters/auth/`)
+```bash
+docker compose up -d --build
+```
 
-Surface: `resolveUser(req) → person | null`, `loginCookie(userId)`, `logoutCookie()`, `name`.
+**Plain Node** (Node 20.12 or newer):
 
-1. Validate the identity your proxy or IdP gives you (an OIDC ID token, or a Teams tab token: issuer, audience, tenant, expiry, signature via JWKS).
-2. Map the subject to a directory person. Team members are matched to the list in Settings; everyone else is a requester.
-3. Remove the `NODE_ENV=production` refusal in `config.js` only when `resolveUser` no longer trusts a picker.
-4. Inside a Teams tab the session cookie is third-party and will not be sent: use the bearer token on each request and keep the CSRF header check.
+```bash
+npm ci --omit=dev
+HOST=0.0.0.0 npm start
+```
 
-Open product decision: the demo files ideas under a department account. With SSO each person has an identity; decide whether an idea shows the person or only the department (the store keys ideas by `reporterId`, so either works).
+Use a process manager (systemd, pm2, a container platform) to restart it. It shuts down cleanly on SIGTERM, finishing in-flight requests and the last write.
 
-### Directory (`adapters/directory/`)
+Put it behind a TLS-terminating reverse proxy (nginx, Caddy, a cloud load balancer) and set:
 
-Surface: `list()`, `get(id)`, `getOrUnknown(id)`, `team()`, `departments()`. Return `{ id, kind, name, firstName, greetName, department, title, roles, archived, initials }`. `roles` is `['submitter']`, plus `'team'` and `'admin'` from a security group.
+- `TRUST_PROXY=1`, so the app sees https, checks origins correctly and sends HSTS.
+- Nothing else for the host check: the host in `PUBLIC_URL` is allowed automatically. Add other names to `ALLOWED_HOSTS`.
 
-### Assistant (`adapters/llm/`)
+Health checks: `GET /api/health` (liveness) and `GET /api/ready` (readiness).
 
-A provider is one function: `askJson(system, user, schema) → object | null`, passed to `createPromptedLlm`. Prompts and JSON schemas are shared (`prompted.js`), validation is shared (`index.js`). Add the provider's required variables to `REQUIRED_VARS`.
+## 4. First sign-in
 
-Before enabling a real model:
+1. Sign in with an address listed in `LATHE_ADMIN_EMAILS`. You're added to the team as an admin (recorded in the audit log).
+2. In **Settings**: set the company name, rename or replace the starter departments, set the reply target and holidays, and add your team members **with their work emails**. A team member is recognized by that email when they sign in.
+3. Tell people the URL. Everyone else who signs in is a requester and picks their department once; you can move people between departments, or turn their sign-in off, under **Settings → People**.
 
-- Run it with your own key and read the log for `adapter.fallback`; each line is a turn the built-in assistant had to cover.
-- Tell employees their idea text is sent to the provider. Only idea text, department, stage and sizing leave the server; names, comments, notes and transcripts never do.
-- A new idea triggers one background brief. Budget one call per idea, plus drafts and questions on demand.
+## 5. Optional: turn on a real assistant
 
-### Store
+```bash
+LLM_PROVIDER=anthropic
+ANTHROPIC_API_KEY=<key>
+```
 
-`lib/json-store.js` exposes `load`, `read`, `mutate(fn)`, `reset`. The routes rely on `mutate` being atomic and serialized: a change, its notifications and its audit entry are written together or not at all. A database adapter keeps that guarantee with a transaction per `mutate`. `lib/views.js` stays the only place responses are built.
+Tell employees that the text of their idea is sent to the provider; names, comments, notes and transcripts never are. Watch the log for `adapter.fallback`. Details in [ASSISTANT.md](ASSISTANT.md).
 
-### Notifications
+## Writing an adapter
 
-Notifications are rows written in the same mutation as the change that caused them (an outbox). A notifier reads new rows and delivers them to chat or email; the texts are in `shared/strings.js` (`movedPing`, `notAFitPing`, `replyPing`).
+Each adapter keeps the function names and return shapes of the one it replaces. Paths are relative to `server/`.
+
+**Sign-in** (`adapters/auth/`). `session.js` turns a signed cookie into a person; a provider only has to prove who someone is and then call `auth.loginCookie(userId)`. `oidc.js` and the `/api/auth/oidc/*` routes are the worked example. `lib/people.js` decides who a signed-in identity becomes (team member by email, listed admin, or requester).
+
+**Directory** (`adapters/directory/workspace.js`). `list()`, `get(id)`, `getOrUnknown(id)`, `team()`, `teamByEmail(email)`, `departments()`, `departmentOptions()`. A version backed by your HR system or SCIM returns the same person shape: `{ id, kind, name, firstName, greetName, department, departmentId, title, email, roles, archived, initials }`.
+
+**Assistant** (`adapters/llm/`). One function, `askJson(system, user, schema) → object | null`, passed to `createPromptedLlm`. Prompts, schemas and validation are shared.
+
+**Store** (`lib/json-store.js`). `load`, `read`, `mutate(fn)`, `reset`. Routes rely on `mutate` being atomic and serialized: a change, its notifications and its audit entry are written together or not at all. A database adapter keeps that with one transaction per `mutate`.
+
+**Notifications.** Rows are written in the same mutation as the change that caused them (an outbox). A notifier reads new rows and delivers them; the texts live in `shared/strings.js`.
 
 ## Microsoft Teams
 
-`deploy/teams/manifest.template.json` has three personal tabs and placeholder ids. The CSP `frame-ancestors` already lists the Teams hosts (`FRAME_ANCESTORS`), there is no `X-Frame-Options`, and `?embed=teams` trims the app chrome. `?theme=dark|contrast` applies the host's theme. Tabs need HTTPS on a real domain and the sign-in adapter above.
+`deploy/teams/manifest.template.json` has three personal tabs with placeholder ids. The CSP `frame-ancestors` already lists the Teams hosts, there is no `X-Frame-Options`, `?embed=teams` trims the app chrome, and `?theme=dark|contrast` follows the Teams theme.
+
+One limit: inside a Teams tab the session cookie is a third-party cookie and the OpenID Connect redirect can't run in the frame. A Teams deployment needs a small sign-in adapter that validates the Teams SSO token (`microsoftTeams.authentication.getAuthToken()`) on each request instead. That adapter is not built yet ([ROADMAP.md](ROADMAP.md)).
 
 ## Importing and exporting
 
 - `GET /api/export/ideas.csv` and `.json` (team only, audited). CSV cells that start with `=`, `+`, `-` or `@` are neutralized.
-- `POST /api/tickets` files an idea from your own form, bot or workflow tool with `{ text, sizing, idempotencyKey }`.
+- `POST /api/tickets` files an idea from your own form, bot or workflow tool: `{ text, sizing, idempotencyKey }`.

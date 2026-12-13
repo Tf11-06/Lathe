@@ -103,6 +103,7 @@ export const ImpactView = () => {
         <${Kpi} label=${UI.impact.onTime} value=${d.slaAttainment.pct === null ? '–' : `${d.slaAttainment.pct}%`} detail=${t(UI.impact.onTimeDetail, { num: d.slaAttainment.num, den: d.slaAttainment.den, days: d.replyTargetDays })} />
         <${Kpi} label=${UI.impact.medianReply} value=${d.medianFirstReplyHours === null ? '–' : num(d.medianFirstReplyHours)} unit=${d.medianFirstReplyHours === null ? '' : UI.impact.hoursShort} />
         <${Kpi} label=${UI.impact.sizedAtIntake} value=${d.sizedAtIntake.pct === null ? '–' : `${d.sizedAtIntake.pct}%`} detail=${t(UI.impact.ofIdeas, { num: d.sizedAtIntake.num, den: d.sizedAtIntake.den })} />
+        <${Kpi} label=${UI.impact.measured} value=${d.measured.count ? num(d.measured.measuredHours) : '–'} unit=${d.measured.count ? UI.impact.hoursUnit : ''} detail=${d.measured.count ? t(UI.impact.measuredDetail, { n: d.measured.count, total: d.measured.shippedCount, estimated: num(d.measured.estimatedHours) }) : UI.impact.measuredNone} />
       </dl>
 
       <div class="grid impact-grid">

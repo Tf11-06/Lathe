@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { buildServer } from '../server/bootstrap.js'
-import { encodeSession } from '../server/adapters/auth/mock.js'
+import { encodeSession } from '../server/adapters/auth/session.js'
 import { SEED_IDEAS } from '../server/lib/seed.js'
 
 const SEED_COUNT = SEED_IDEAS.length

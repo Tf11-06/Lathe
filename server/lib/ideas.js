@@ -9,7 +9,7 @@ import {
 import { INTAKE_COPY, fill, brandValues } from '../../shared/strings.js'
 import { invalid, notFound, conflict, appError } from './errors.js'
 
-export const LIMITS = { description: 2000, comment: 2000, title: 80, reason: 500, headcountMax: 500 }
+export const LIMITS = { description: 2000, comment: 2000, title: 80, reason: 500, headcountMax: 500, measuredMax: 1000000 }
 
 const iso = date => new Date(date).toISOString()
 
@@ -48,6 +48,12 @@ const touch = (ticket, now) => {
 
 const stageLabel = stage => findById(STATUSES, stage)?.label || stage
 
+const isOpenStage = stage => Boolean(findById(STATUSES, stage)?.open)
+
+// Who hears about an idea: the person who sent it, and anyone following it
+// (requesters whose duplicate was merged into it). Never the person acting.
+const audience = (ticket, actorId) => [...new Set([ticket.reporterId, ...(ticket.followers || [])])].filter(id => id !== actorId)
+
 // ---- create -------------------------------------------------------------
 
 // The same shape the API takes: text, sizing, reporter id.
@@ -76,6 +82,9 @@ export const createIdea = (state, { reporter, description, title, sizing = {}, t
     sizedAtIntake: Boolean(cleanSizing.timeEach && cleanSizing.frequency),
     triage: { headcount: null, systems: [], repeatability: null, effort: null },
     ai: null,
+    followers: [],
+    duplicateOf: null,
+    measuredHours: null,
     assigneeId: null,
     createdAt: iso(now),
     updatedAt: iso(now),
@@ -115,9 +124,9 @@ export const addComment = (state, id, { author, body, internal = false, now, isT
     // Replying on your own idea doesn't count as the team getting back to you.
     if (isTeam && author.id !== ticket.reporterId && !ticket.firstReplyAt) ticket.firstReplyAt = iso(now)
   }
-  if (!isInternal && isTeam && ticket.reporterId !== author.id) {
+  if (!isInternal && isTeam) {
     const preview = text.length > 90 ? `${text.slice(0, 90)}…` : text
-    notify(state, { userId: ticket.reporterId, ticketId: ticket.id, type: 'reply', text: fill(INTAKE_COPY.replyPing, { ...brandValues(state.workspace), id: ticket.id, title: ticket.title, preview }), at: now })
+    audience(ticket, author.id).forEach(userId => notify(state, { userId, ticketId: ticket.id, type: 'reply', text: fill(INTAKE_COPY.replyPing, { ...brandValues(state.workspace), id: ticket.id, title: ticket.title, preview }), at: now }))
   }
   if (!isTeam) {
     const targets = ticket.assigneeId ? team.filter(m => m.id === ticket.assigneeId) : team
@@ -137,6 +146,7 @@ const applyMove = (state, ticket, { to, reason, by, now }) => {
   if (to === 'not-a-fit' && reasonText.length < 3) throw appError('REASON_REQUIRED', 400)
   ticket.stage = to
   if (from === 'not-a-fit') ticket.closedReason = null
+  if (from === 'not-a-fit' && ticket.duplicateOf) unmerge(state, ticket)
   addEvent(state, ticket, { type: 'stage', from, to, byId: by.id, at: iso(now) })
   if (to === 'not-a-fit') {
     ticket.closedReason = reasonText
@@ -145,9 +155,9 @@ const applyMove = (state, ticket, { to, reason, by, now }) => {
     ticket.comments.push({ id: nextId(state, 'nextCommentId'), authorId: by.id, body: reasonText, internal: false, createdAt: iso(now) })
     ticket.lastPublicActivityBy = 'team'
     if (!ticket.firstReplyAt) ticket.firstReplyAt = iso(now)
-    notify(state, { userId: ticket.reporterId, ticketId: ticket.id, type: 'status', text: fill(INTAKE_COPY.notAFitPing, { ...brandValues(state.workspace), id: ticket.id, title: ticket.title, reason: reasonText }), at: now })
-  } else if (ticket.reporterId !== by.id) {
-    notify(state, { userId: ticket.reporterId, ticketId: ticket.id, type: 'status', text: fill(INTAKE_COPY.movedPing, { id: ticket.id, title: ticket.title, stage: stageLabel(to) }), at: now })
+    audience(ticket, by.id).forEach(userId => notify(state, { userId, ticketId: ticket.id, type: 'status', text: fill(INTAKE_COPY.notAFitPing, { ...brandValues(state.workspace), id: ticket.id, title: ticket.title, reason: reasonText }), at: now }))
+  } else {
+    audience(ticket, by.id).forEach(userId => notify(state, { userId, ticketId: ticket.id, type: 'status', text: fill(INTAKE_COPY.movedPing, { id: ticket.id, title: ticket.title, stage: stageLabel(to) }), at: now }))
   }
   return true
 }
@@ -171,6 +181,12 @@ const FIELD_RULES = {
     if (!Number.isInteger(n) || n < 1 || n > LIMITS.headcountMax) throw invalid(`Headcount must be a whole number from 1 to ${LIMITS.headcountMax}.`)
     return n
   },
+  measuredHours: value => {
+    if (value === null || value === '') return null
+    const n = Number(value)
+    if (!Number.isInteger(n) || n < 0 || n > LIMITS.measuredMax) throw invalid('Measured hours must be a whole number of hours a year.')
+    return n
+  },
   systems: value => {
     if (!Array.isArray(value) || !value.every(v => isValidId(SYSTEM_OPTIONS, v))) throw invalid('Unknown system.')
     return [...new Set(value)]
@@ -183,14 +199,16 @@ function nullableId (list, value, label) {
   return value
 }
 
+const TOP_LEVEL = ['title', 'measuredHours']
+
 const readField = (ticket, field) => {
-  if (field === 'title') return ticket.title
+  if (TOP_LEVEL.includes(field)) return ticket[field] ?? null
   if (['timeEach', 'frequency', 'others'].includes(field)) return ticket.sizing[field]
   return ticket.triage[field]
 }
 
 const writeField = (ticket, field, value) => {
-  if (field === 'title') ticket.title = value
+  if (TOP_LEVEL.includes(field)) ticket[field] = value
   else if (['timeEach', 'frequency', 'others'].includes(field)) ticket.sizing[field] = value
   else ticket.triage[field] = value
 }
@@ -224,6 +242,63 @@ export const updateIdea = (state, id, patch, { by, now, directory }) => {
   if ('stage' in patch) changed = applyMove(state, ticket, { to: patch.stage, reason: patch.reason, by, now }) || changed
 
   if (changed) touch(ticket, now)
+  return ticket
+}
+
+// ---- duplicates ---------------------------------------------------------
+
+// Folds a duplicate into the idea it repeats. The duplicate closes with a
+// public reply saying where it went; its requester (and anyone following it)
+// now follows the original, so they hear about every move and reply there.
+export const mergeIdea = (state, id, intoId, { by, now, expectedVersion }) => {
+  const source = requireTicket(state, id)
+  const target = requireTicket(state, intoId)
+  checkVersion(source, expectedVersion)
+  const ok = source.id !== target.id && isOpenStage(source.stage) && target.stage !== 'not-a-fit' && !source.duplicateOf && !target.duplicateOf
+  if (!ok) throw appError('CANNOT_MERGE', 400)
+  const reason = fill(INTAKE_COPY.mergedReason, { ...brandValues(state.workspace), id: target.id, title: target.title })
+  const from = source.stage
+  source.stage = 'not-a-fit'
+  source.closedReason = reason
+  source.duplicateOf = target.id
+  source.comments.push({ id: nextId(state, 'nextCommentId'), authorId: by.id, body: reason, internal: false, createdAt: iso(now) })
+  source.lastPublicActivityBy = 'team'
+  if (!source.firstReplyAt) source.firstReplyAt = iso(now)
+  addEvent(state, source, { type: 'merged', from, to: target.id, byId: by.id, at: iso(now) })
+  const joining = [source.reporterId, ...(source.followers || [])]
+  target.followers = [...new Set([...(target.followers || []), ...joining])].filter(uid => uid !== target.reporterId)
+  addEvent(state, target, { type: 'merged-in', from: source.id, byId: by.id, at: iso(now) })
+  audience(source, by.id).forEach(userId => notify(state, { userId, ticketId: target.id, type: 'status', text: fill(INTAKE_COPY.mergedPing, { id: source.id, title: source.title, into: target.id }), at: now }))
+  touch(source, now)
+  touch(target, now)
+  return source
+}
+
+// A merged duplicate was reopened: it stands on its own again, and its
+// requester stops following the original unless another of their ideas is
+// still merged into it.
+function unmerge (state, ticket) {
+  const target = findTicket(state, ticket.duplicateOf)
+  ticket.duplicateOf = null
+  if (target) {
+    const stillMerged = new Set(state.tickets.filter(t => t.duplicateOf === target.id).map(t => t.reporterId))
+    target.followers = (target.followers || []).filter(id => id !== ticket.reporterId || stillMerged.has(id))
+  }
+}
+
+// The requester takes their own idea back. It closes without counting as a
+// reply from the team, and whoever owns it hears about it.
+export const withdrawIdea = (state, id, { by, now, team = [] }) => {
+  const ticket = requireTicket(state, id)
+  if (ticket.reporterId !== by.id) throw appError('NOT_YOURS', 403)
+  if (!isOpenStage(ticket.stage)) throw invalid('Only open ideas can be withdrawn.')
+  const from = ticket.stage
+  ticket.stage = 'not-a-fit'
+  ticket.closedReason = INTAKE_COPY.withdrawnReason
+  addEvent(state, ticket, { type: 'withdrawn', from, to: 'not-a-fit', byId: by.id, at: iso(now) })
+  const targets = ticket.assigneeId ? team.filter(m => m.id === ticket.assigneeId) : team
+  targets.forEach(member => notify(state, { userId: member.id, ticketId: ticket.id, type: 'withdrawn', text: fill(INTAKE_COPY.withdrawnPing, { name: by.name, id: ticket.id, title: ticket.title }), at: now }))
+  touch(ticket, now)
   return ticket
 }
 

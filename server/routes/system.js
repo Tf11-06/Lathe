@@ -6,7 +6,7 @@ export const systemRoutes = ({ store, llm, auth, directory, intake, version }) =
   // Signed out: just "up" and the version. Signed in: counts and adapters.
   router.get('/health', (req, res) => {
     const state = store.read()
-    const details = req.user
+    const details = req.user?.roles?.includes('team')
       ? {
           schemaVersion: state.schemaVersion,
           tickets: state.tickets.length,
