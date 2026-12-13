@@ -1,7 +1,5 @@
 # Lathe
 
-[![ci](https://github.com/Tf11-06/Lathe/actions/workflows/ci.yml/badge.svg)](https://github.com/Tf11-06/Lathe/actions/workflows/ci.yml)
-
 Automation intake that sizes itself.
 
 An employee describes a repetitive task in one line. Lathe asks up to three optional questions, estimates the hours a year it costs with a fixed, visible formula, and files it to the automation team. The team works a pipeline ranked by hours returned, replies on a clock, and reports what came back.
@@ -101,7 +99,7 @@ scripts/              seed, reset, smoke, preview
 test/                 Jest unit and HTTP API tests
 docs/                 architecture, assistant, configuration, API, deploying, operations, testing, design, decisions, roadmap
 deploy/teams/         Microsoft Teams app manifest template (not registered)
-.github/              CI, Dependabot, issue and pull request templates
+.github/              CI workflow (manual only), issue and pull request templates
 Dockerfile, compose.yaml
 ```
 

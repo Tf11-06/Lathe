@@ -9,7 +9,7 @@ npm run check   # both; run before every commit
 npm run smoke   # the full story through the real HTTP API, on a throwaway data file
 ```
 
-CI runs lint, tests, smoke and a production dependency audit on Node 20 and 22 for every push and pull request (`.github/workflows/ci.yml`).
+The CI workflow (`.github/workflows/ci.yml`) runs lint, tests, smoke and a production dependency audit on Node 20 and 22. It is **manual only** for now: nothing runs on push or pull request. Start it from the Actions tab with "Run workflow"; the file says how to turn the automatic triggers back on.
 
 ## What is covered
 

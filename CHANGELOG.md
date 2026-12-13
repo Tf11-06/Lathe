@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- CI is manual only (no runs on push or pull request) and automated dependency updates are removed, so nothing in the repository runs or spends resources on its own.
+
 ## 1.0.0 (2026-12-03)
 
 Lathe: the product build. The server was already rebranded and generalized; this release rebuilds the front end, adds the assistant, and hardens the app.

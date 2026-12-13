@@ -37,4 +37,4 @@ These are deliberate and documented, not oversights:
 
 ## Dependencies
 
-Dependabot raises weekly updates for npm packages and GitHub Actions, and CI fails on any high-severity advisory in a production dependency (`npm audit --omit=dev --audit-level=high`).
+Automated dependency updates are switched off for now. Check for advisories with `npm audit --omit=dev`; the manual CI workflow fails on any high-severity advisory in a production dependency.

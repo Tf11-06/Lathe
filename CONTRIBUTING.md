@@ -20,7 +20,7 @@ npm run check   # lint + every test
 npm run smoke   # end-to-end pass through the HTTP API
 ```
 
-Both must pass; CI runs them on Node 20 and 22.
+Both must pass. Automated CI is switched off for now, so run them yourself; the workflow can be started by hand from the Actions tab.
 
 If you changed anything a person sees, check it in a browser at 375px and 1280px wide, in light and dark themes, and with the keyboard only.
 
